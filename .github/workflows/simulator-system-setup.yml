@@ -1,0 +1,39 @@
+name: Verify simulator system setup
+on:
+  push:
+    branches: [qa/simulator-system-setup]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  verify:
+    name: Verify ${{ matrix.name }} with compiled build 15
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [ipad, native-files, appearance-dark]
+    runs-on: macos-26-intel
+    timeout-minutes: 82
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
+      - uses: actions/download-artifact@v4
+        with:
+          name: simulator-test-products
+          github-token: ${{ github.token }}
+          run-id: 46719985253
+          path: ${{ runner.temp }}/simulator-products
+      - name: Run the full serial journey shard
+        env:
+          SHARD: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          tar -xzf "$RUNNER_TEMP/simulator-products/simulator-products.tar.gz" -C "$RUNNER_TEMP/simulator-products"
+          python3 Scripts/simulator-regression.py "$SHARD" "$RUNNER_TEMP/simulator-products" "$RUNNER_TEMP/evidence"
+          echo e9186e41eab3b373199b63fbbf5f43a3b626a241 > "$RUNNER_TEMP/evidence/compiled-source-commit.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: system-setup-journey-evidence-${{ matrix.name }}
+          path: ${{ runner.temp }}/evidence
+          retention-days: 7
