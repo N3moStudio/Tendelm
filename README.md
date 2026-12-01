@@ -17,7 +17,7 @@ A calm personal habit and time-since tracker for iPhone and iPad. Built from [Ka
 
 ## Personal build
 
-Current source declares **1.0.9 (10)**. GitHub run `43384007834` successfully packaged and validated baseline `d98449b`; both job conclusions were rechecked November 14. The current daily-flow refinement is local source work and has not been natively compiled or packaged. See [scope, evidence and pending checks](docs/DAILY-FLOW-REFINEMENT.md). Earlier release reports below are historical.
+The latest packaged personal release is **1.0.12 (13)**. Its release record links the device build, unit results, and simulator checks used for delivery. See the [1.0.12 release record](docs/RELEASE-1.0.12.md) and [reordering validation](docs/REORDERING.md).
 
 Historical [1.0.5 validation](docs/TENDELM-1.0.5-VALIDATION.md), [1.0.3 validation](docs/TENDELM-1.0.3-VALIDATION.md), [1.0.2 validation](docs/TENDELM-1.0.2-VALIDATION.md), [1.0.1 validation](docs/TENDELM-1.0.1-VALIDATION.md), [1.0.1 simulator screenshots](docs/screenshots/tendelm-1.0.1), and [build 1 evidence](docs/TENDELM-VALIDATION.md) apply only to those versions. The older Tendelm IPA was moved to the Recycle Bin after verifying the replacement.
 

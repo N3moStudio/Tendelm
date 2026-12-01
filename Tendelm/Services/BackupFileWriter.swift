@@ -20,7 +20,18 @@ enum BackupFileWriter {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let url = directory.appendingPathComponent(filename)
-        try data.write(to: url, options: .atomic)
-        return url
+        do {
+            try data.write(to: url, options: .atomic)
+            try Task.checkCancellation()
+            return url
+        } catch {
+            removeTemporaryBackup(at: url)
+            throw error
+        }
+    }
+
+    /// Removes the private directory created by `write` for this export.
+    nonisolated static func removeTemporaryBackup(at url: URL) {
+        try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
     }
 }

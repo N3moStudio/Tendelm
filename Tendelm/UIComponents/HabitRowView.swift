@@ -32,6 +32,7 @@ struct HabitRowView: View {
     let state: HabitRowState
     let streak: Int
     let scorePercent: Int
+    var showsHistoryCalendar = false
     /// Binary / negative: fires the toggle. `nil` for counter / timer.
     let onToggle: (() -> Void)?
     /// Counter: increment / decrement today's value by 1. `nil` for
@@ -83,9 +84,16 @@ struct HabitRowView: View {
         // name is both localized and user-editable.
         .accessibilityIdentifier(AccessibilityID.Today.row(habit.id))
         .accessibilityLabel(accessibilityLabelText)
-        .accessibilityHint(habit.type == .negative ? "Darker calendar squares mean a slip was recorded." : "Darker calendar squares mean more activity was recorded.")
+        .accessibilityHint(historyCalendarHint)
         .accessibilityValue(accessibilityValueText)
         .accessibilityActions { rowAccessibilityActions }
+    }
+
+    private var historyCalendarHint: Text {
+        guard showsHistoryCalendar else { return Text(verbatim: "") }
+        return habit.type == .negative
+            ? Text("Darker calendar squares mean a slip was recorded.")
+            : Text("Darker calendar squares mean more activity was recorded.")
     }
 
     /// VoiceOver picks these up via the Actions rotor. The row's

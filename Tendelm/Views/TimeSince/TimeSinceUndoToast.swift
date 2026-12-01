@@ -16,7 +16,8 @@ private struct TimeSinceUndoToast: ViewModifier {
                             .foregroundStyle(Color.kadoForeground)
                             .font(.subheadline.weight(.semibold))
                             .padding(.horizontal, 6)
-                            .frame(minHeight: 32)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .modifier(UndoGlassStyle())
                     .buttonBorderShape(.capsule)

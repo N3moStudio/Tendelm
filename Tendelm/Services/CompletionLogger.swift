@@ -13,6 +13,50 @@ struct CompletionLogger {
         self.calendar = calendar
     }
 
+    enum Step: Equatable {
+        case increment, decrement, addFiveMinutes
+    }
+
+    /// Uses the same timestamp for the value lookup and mutation.
+    func logStep(
+        _ step: Step, for habit: HabitRecord, on date: Date, in context: ModelContext
+    ) throws -> (before: Double, after: Double) {
+        let before = value(for: habit, on: date)
+        return try Self.saveChanges(in: context) {
+            switch step {
+            case .increment:
+                incrementCounter(for: habit, on: date, in: context)
+                return (before, before + 1)
+            case .decrement:
+                decrementCounter(for: habit, on: date, in: context)
+                return (before, max(0, before - 1))
+            case .addFiveMinutes:
+                incrementCounter(for: habit, on: date, by: 300, in: context)
+                return (before, before + 300)
+            }
+        }
+    }
+
+    /// Checkpoint any pending edits before mutating, so rollback only
+    /// affects this log change. Keep the live records from the view's query.
+    @discardableResult
+    static func saveChanges<Result>(
+        in context: ModelContext,
+        saveContext: (ModelContext) throws -> Void = { try $0.save() },
+        _ mutate: () -> Result
+    ) throws -> Result {
+        if context.hasChanges { try saveContext(context) }
+        let result = mutate()
+        do {
+            if context.hasChanges { try saveContext(context) }
+        } catch {
+            context.rollback()
+            throw error
+        }
+        WidgetReloader.reloadAll(using: context)
+        return result
+    }
+
     /// The day's recorded value, 0 when there is no record. Read
     /// before a mutation so the quick-log haptic can compare the
     /// value it moved from with the one it moved to.

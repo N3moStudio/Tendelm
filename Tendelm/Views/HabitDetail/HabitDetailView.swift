@@ -56,7 +56,7 @@ struct HabitDetailView: View {
     @State private var showingEdit = false
     @State private var showingArchiveConfirmation = false
     @State private var showingDeleteConfirmation = false
-    @State private var deletionError: String?
+    @State private var mutationError: String?
     @State private var showingLogSheet = false
     @State private var showingScoreInfo = false
     @State private var editingDay: Date? = nil
@@ -226,9 +226,9 @@ struct HabitDetailView: View {
         } message: {
             Text("The habit and its history will stay in Recently Deleted for 30 days.")
         }
-        .alert("Couldn't delete habit", isPresented: Binding(get: { deletionError != nil }, set: { if !$0 { deletionError = nil } })) {
+        .alert("Couldn't update habit", isPresented: Binding(get: { mutationError != nil }, set: { if !$0 { mutationError = nil } })) {
             Button("OK", role: .cancel) {}
-        } message: { Text(deletionError ?? "") }
+        } message: { Text(mutationError ?? "") }
     }
 
     /// The instant to stamp on anything logged right now — see the
@@ -261,7 +261,7 @@ struct HabitDetailView: View {
             try RecentlyDeletedStore().moveHabit(id: record.id, in: modelContext)
             WidgetReloader.reloadAll(using: modelContext)
             dismiss()
-        } catch { deletionError = error.localizedDescription }
+        } catch { mutationError = error.localizedDescription }
     }
 
     // MARK: - Quick-log
@@ -273,8 +273,8 @@ struct HabitDetailView: View {
             CounterQuickLogView(
                 target: target,
                 todayValue: todayCounterValue,
-                onIncrement: incrementCounter,
-                onDecrement: decrementCounter,
+                onIncrement: { logStep(.increment) },
+                onDecrement: { logStep(.decrement) },
                 onSetValue: { showingLogSheet = true }
             )
             .disabled(isArchived)
@@ -304,24 +304,15 @@ struct HabitDetailView: View {
         completion(on: today)?.value ?? 0
     }
 
-    private func incrementCounter() {
+    private func logStep(_ step: CompletionLogger.Step) {
         guard let record else { return }
-        let logger = CompletionLogger(calendar: calendar)
-        let before = logger.value(for: record, on: loggingInstant)
-        logger.incrementCounter(for: record, on: loggingInstant, in: modelContext)
-        recordQuickLog(from: before, to: before + 1)
-        try? modelContext.save()
-        WidgetReloader.reloadAll(using: modelContext)
-    }
-
-    private func decrementCounter() {
-        guard let record else { return }
-        let logger = CompletionLogger(calendar: calendar)
-        let before = logger.value(for: record, on: loggingInstant)
-        logger.decrementCounter(for: record, on: loggingInstant, in: modelContext)
-        recordQuickLog(from: before, to: max(0, before - 1))
-        try? modelContext.save()
-        WidgetReloader.reloadAll(using: modelContext)
+        do {
+            let change = try CompletionLogger(calendar: calendar)
+                .logStep(step, for: record, on: loggingInstant, in: modelContext)
+            recordQuickLog(from: change.before, to: change.after)
+        } catch {
+            mutationError = String(localized: "Your change wasn’t saved. Try again.")
+        }
     }
 
     /// Derived from the mutation, not read back: the store may still
@@ -397,9 +388,13 @@ struct HabitDetailView: View {
     /// Delete from a History row's long-press menu.
     private func deleteCompletion(_ snapshot: Completion) {
         guard let existing = completionRecord(for: snapshot) else { return }
-        CompletionLogger(calendar: calendar).delete(existing, in: modelContext)
-        try? modelContext.save()
-        WidgetReloader.reloadAll(using: modelContext)
+        do {
+            try CompletionLogger.saveChanges(in: modelContext) {
+                CompletionLogger(calendar: calendar).delete(existing, in: modelContext)
+            }
+        } catch {
+            mutationError = String(localized: "Your change wasn’t saved. Try again.")
+        }
     }
 
     private var header: some View {

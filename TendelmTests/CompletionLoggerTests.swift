@@ -16,6 +16,58 @@ struct CompletionLoggerTests {
         ).usingExplicitTestSaves()
     }
 
+    private struct SaveFailure: Error {}
+
+    @Test("A failed log rolls back the completion and keeps prior edits")
+    func failedLogRollsBackOnlyItsOwnChanges() throws {
+        let context = container.mainContext
+        let habit = HabitRecord(name: "Water", type: .counter(target: 8))
+        let day = TestCalendar.day(0)
+        let completion = CompletionRecord(date: day, value: 2, habit: habit)
+        context.insert(habit)
+        context.insert(completion)
+        try context.save()
+        habit.name = "Drink water"
+
+        let logger = CompletionLogger(calendar: TestCalendar.utc)
+        var didCheckpoint = false
+        #expect(throws: SaveFailure.self) {
+            try CompletionLogger.saveChanges(in: context, saveContext: { context in
+                if didCheckpoint { throw SaveFailure() }
+                try context.save()
+                didCheckpoint = true
+            }) {
+                logger.incrementCounter(for: habit, on: day, in: context)
+            }
+        }
+
+        #expect(didCheckpoint)
+        #expect(habit.name == "Drink water")
+        #expect(logger.value(for: habit, on: day) == 2)
+        #expect(!context.hasChanges)
+    }
+
+    @Test("A failed checkpoint keeps prior pending edits and skips logging")
+    func failedCheckpointLeavesPendingEditsAlone() throws {
+        let context = container.mainContext
+        let habit = HabitRecord(name: "Water", type: .counter(target: 8))
+        context.insert(habit)
+        try context.save()
+        habit.name = "Drink water"
+
+        let day = TestCalendar.day(0)
+        let logger = CompletionLogger(calendar: TestCalendar.utc)
+        #expect(throws: SaveFailure.self) {
+            try CompletionLogger.saveChanges(in: context, saveContext: { _ in throw SaveFailure() }) {
+                logger.incrementCounter(for: habit, on: day, in: context)
+            }
+        }
+
+        #expect(context.hasChanges)
+        #expect(habit.name == "Drink water")
+        #expect(logger.value(for: habit, on: day) == 0)
+    }
+
     @Test("incrementCounter creates a completion with value 1 when none exists today")
     func incrementCreatesWhenAbsent() throws {
         let habit = HabitRecord(name: "Water", frequency: .daily, type: .counter(target: 8))

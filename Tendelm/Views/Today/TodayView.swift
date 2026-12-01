@@ -48,7 +48,7 @@ struct TodayView: View {
     @State private var selectedHabitID: UUID?
     @State private var sheet: TodaySheet?
     @State private var confirmingArchiveOf: UUID?
-    @State private var deletionError: String?
+    @State private var mutationError: String?
     @State private var reorderFeedback = 0
     @State private var reorder = ReorderSession()
     @Environment(\.scenePhase) private var scenePhase
@@ -107,9 +107,9 @@ struct TodayView: View {
             }
         }
         .onAppear(perform: refreshCard)
-        .alert("Couldn't update habit", isPresented: Binding(get: { deletionError != nil }, set: { if !$0 { deletionError = nil } })) {
+        .alert("Couldn't update habit", isPresented: Binding(get: { mutationError != nil }, set: { if !$0 { mutationError = nil } })) {
             Button("OK", role: .cancel) {}
-        } message: { Text(deletionError ?? "") }
+        } message: { Text(mutationError ?? "") }
         // Re-asked after every sheet, because two of them retire a
         // card: a tip taken in the Tip Jar retires the nudge, opening
         // Appearance retires the announcement, and Today is already on
@@ -360,9 +360,6 @@ struct TodayView: View {
             .onChange(of: scenePhase) { _, phase in if phase != .active { reorder.cancel() } }
             .onChange(of: activeHabits.map(\.id)) { _, _ in reorder.cancel() }
             .transaction { if reduceMotion { $0.animation = nil } }
-            .refreshable {
-                try? await Task.sleep(for: .seconds(1))
-            }
         }
     }
 
@@ -385,10 +382,11 @@ struct TodayView: View {
                     for: item.habit, completions: item.completions, asOf: today
                 ) * 100).rounded()
             ),
+            showsHistoryCalendar: todayLayout == "cards",
             onToggle: canToggle(item) ? { toggle(item.id) } : nil,
-            onCounterIncrement: isCounter(item) ? { incrementCounter(item.id) } : nil,
-            onCounterDecrement: isCounter(item) ? { decrementCounter(item.id) } : nil,
-            onTimerAddFiveMinutes: isTimer(item) ? { addFiveMinutes(item.id) } : nil,
+            onCounterIncrement: isCounter(item) ? { logStep(.increment, for: item.id) } : nil,
+            onCounterDecrement: isCounter(item) ? { logStep(.decrement, for: item.id) } : nil,
+            onTimerAddFiveMinutes: isTimer(item) ? { logStep(.addFiveMinutes, for: item.id) } : nil,
             onLogSpecificValue: logSheetCallback(for: item),
             onOpenDetail: { openDetail(item.id) },
             onEdit: { sheet = .editHabit(item.id) },
@@ -544,48 +542,33 @@ struct TodayView: View {
             reorderFeedback += 1
             WidgetReloader.reloadAll(using: modelContext)
             return true
-        } catch { deletionError = error.localizedDescription; return false }
+        } catch { mutationError = error.localizedDescription; return false }
     }
 
     private func toggle(_ habitID: UUID) {
         guard let record = record(for: habitID) else { return }
-        CompletionToggler(calendar: calendar)
-            .toggleToday(for: record, on: loggingInstant, in: modelContext)
-        try? modelContext.save()
-        WidgetReloader.reloadAll(using: modelContext)
-        checkMilestones(for: record)
+        let instant = loggingInstant
+        do {
+            try CompletionLogger.saveChanges(in: modelContext) {
+                CompletionToggler(calendar: calendar)
+                    .toggleToday(for: record, on: instant, in: modelContext)
+            }
+            checkMilestones(for: record)
+        } catch {
+            mutationError = String(localized: "Your change wasn’t saved. Try again.")
+        }
     }
 
-    private func incrementCounter(_ habitID: UUID) {
+    private func logStep(_ step: CompletionLogger.Step, for habitID: UUID) {
         guard let record = record(for: habitID) else { return }
-        let logger = CompletionLogger(calendar: calendar)
-        let before = logger.value(for: record, on: loggingInstant)
-        logger.incrementCounter(for: record, on: loggingInstant, in: modelContext)
-        recordQuickLog(for: record, from: before, to: before + 1)
-        try? modelContext.save()
-        WidgetReloader.reloadAll(using: modelContext)
-        checkMilestones(for: record)
-    }
-
-    private func decrementCounter(_ habitID: UUID) {
-        guard let record = record(for: habitID) else { return }
-        let logger = CompletionLogger(calendar: calendar)
-        let before = logger.value(for: record, on: loggingInstant)
-        logger.decrementCounter(for: record, on: loggingInstant, in: modelContext)
-        recordQuickLog(for: record, from: before, to: max(0, before - 1))
-        try? modelContext.save()
-        WidgetReloader.reloadAll(using: modelContext)
-    }
-
-    private func addFiveMinutes(_ habitID: UUID) {
-        guard let record = record(for: habitID) else { return }
-        let logger = CompletionLogger(calendar: calendar)
-        let before = logger.value(for: record, on: loggingInstant)
-        logger.incrementCounter(for: record, on: loggingInstant, by: 300, in: modelContext)
-        recordQuickLog(for: record, from: before, to: before + 300)
-        try? modelContext.save()
-        WidgetReloader.reloadAll(using: modelContext)
-        checkMilestones(for: record)
+        do {
+            let change = try CompletionLogger(calendar: calendar)
+                .logStep(step, for: record, on: loggingInstant, in: modelContext)
+            recordQuickLog(for: record, from: change.before, to: change.after)
+            if step != .decrement { checkMilestones(for: record) }
+        } catch {
+            mutationError = String(localized: "Your change wasn’t saved. Try again.")
+        }
     }
 
     /// The step is known here exactly — `+1`, `−1` floored at zero,
@@ -665,7 +648,7 @@ struct TodayView: View {
         do {
             try RecentlyDeletedStore().moveHabit(id: id, in: modelContext)
             WidgetReloader.reloadAll(using: modelContext)
-        } catch { deletionError = error.localizedDescription }
+        } catch { mutationError = error.localizedDescription }
     }
 }
 

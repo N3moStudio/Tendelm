@@ -23,6 +23,7 @@ struct BackupSettingsContainer<Content: View>: View {
     @State private var isShowingImporter = false
     @State private var isExporting = false
     @State private var exportTask: Task<Void, Never>?
+    @State private var shareError: String?
 
     // One slot each for the presented sheet and alert. The states are
     // mutually exclusive, and stacking a modifier per case (this view
@@ -41,13 +42,27 @@ struct BackupSettingsContainer<Content: View>: View {
         ) { result in
             handleFileImport(result)
         }
-        .sheet(item: $presentedSheet) { sheet in
+        .sheet(item: $presentedSheet, onDismiss: finishSheet) { sheet in
             switch sheet {
             case .helper(let site):
                 ImportHelperBrowser(site: site)
             case .share(let url):
-                ShareSheet(activityItems: [url])
-                    .ignoresSafeArea()
+                ShareSheet(activityItems: [url]) { completed, error in
+                    if completed, error == nil {
+                        lastExportAt = Date.now.timeIntervalSince1970
+                        // A completed activity may still refer to the temporary file.
+                    } else {
+                        BackupFileWriter.removeTemporaryBackup(at: url)
+                    }
+                    // UIKit can finish before or after SwiftUI dismisses its sheet.
+                    if case .share(let activeURL) = presentedSheet, activeURL == url {
+                        shareError = error?.localizedDescription
+                        presentedSheet = nil
+                    } else if let error, presentedSheet == nil {
+                        presentedAlert = .exportFailed(error.localizedDescription)
+                    }
+                }
+                .ignoresSafeArea()
             case .confirmImport(let document, let summary):
                 ImportConfirmSheet(
                     summary: summary,
@@ -107,9 +122,13 @@ struct BackupSettingsContainer<Content: View>: View {
                     Button("CSV", systemImage: "tablecells") { performExport(format: .csv) }
                 } label: { SettingsRow(title: "Export backup", symbol: "square.and.arrow.up") }
                     .disabled(isExporting || presentedSheet != nil)
+                    .accessibilityIdentifier("backup.export")
                 if isExporting { TendelmProgressLabel(title: "Preparing backup…") }
                 if lastExportAt > 0 {
-                    Text("Last export: \(lastExportDisplay)").font(.footnote).foregroundStyle(Color.kadoForegroundSecondary)
+                    Text("Last export: \(lastExportDisplay)")
+                        .font(.footnote)
+                        .foregroundStyle(Color.kadoForegroundSecondary)
+                        .accessibilityIdentifier("backup.lastExport")
                 }
             } header: { Text("Export a backup") }
             footer: { Text("Save your habits, daily history and time-since trackers together.") }
@@ -141,7 +160,7 @@ struct BackupSettingsContainer<Content: View>: View {
     }
 
     private func performExport(format: BackupFormat) {
-        guard !isExporting else { return }
+        guard !isExporting, presentedSheet == nil else { return }
         isExporting = true
         exportTask = Task {
             defer { isExporting = false }
@@ -149,14 +168,23 @@ struct BackupSettingsContainer<Content: View>: View {
                 let document = try exporter.export(from: modelContext)
                 let filename = "tendelm-backup-\(Self.filenameDate(from: .now)).\(format.fileExtension)"
                 let url = try await BackupFileWriter.write(document, format: format, filename: filename)
-                try Task.checkCancellation()
-                lastExportAt = Date.now.timeIntervalSince1970
+                guard !Task.isCancelled else {
+                    BackupFileWriter.removeTemporaryBackup(at: url)
+                    return
+                }
                 presentedSheet = .share(url)
             } catch is CancellationError {
                 return
             } catch {
                 presentedAlert = .exportFailed(error.localizedDescription)
             }
+        }
+    }
+
+    private func finishSheet() {
+        if let error = shareError {
+            presentedAlert = .exportFailed(error)
+            shareError = nil
         }
     }
 
@@ -400,9 +428,15 @@ private enum ImportFailure {
 
 private struct ShareSheet: UIViewControllerRepresentable {
     let activityItems: [Any]
+    let onCompletion: @MainActor @Sendable (Bool, (any Error)?) -> Void
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: activityItems, applicationActivities: nil)
+        let controller = UIActivityViewController(activityItems: activityItems, applicationActivities: nil)
+        let onCompletion = onCompletion
+        controller.completionWithItemsHandler = { @Sendable _, completed, _, error in
+            Task { @MainActor in onCompletion(completed, error) }
+        }
+        return controller
     }
 
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}

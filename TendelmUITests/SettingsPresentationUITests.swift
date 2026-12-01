@@ -2,6 +2,29 @@ import XCTest
 
 final class SettingsPresentationUITests: TendelmUITestCase {
     @MainActor
+    func testCancelingBackupSharePreservesLastExport() {
+        let app = launchApp()
+        openImportSettings(in: app)
+
+        let export = app.buttons["backup.export"]
+        scrollTo(export, in: app)
+        let lastExport = app.staticTexts["backup.lastExport"]
+        let previousStatus = lastExport.exists ? lastExport.label : nil
+        export.tap()
+        let json = app.buttons["JSON"]
+        XCTAssertTrue(json.waitForExistence(timeout: 5))
+        json.tap()
+
+        let close = app.buttons.matching(NSPredicate(format: "label IN %@", ["Close", "Cancel"])).firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 10), app.debugDescription)
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        let ready = expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: export)
+        wait(for: [ready], timeout: 5)
+        XCTAssertEqual(lastExport.exists ? lastExport.label : nil, previousStatus)
+    }
+
+    @MainActor
     func testAppearanceChoicesPreserveNavigationAndPersist() {
         var app = launchApp(seedProduction: true)
         tapTab(.settings, in: app)

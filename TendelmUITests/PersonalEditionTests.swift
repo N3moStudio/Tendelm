@@ -201,6 +201,8 @@ final class PersonalEditionTests: TendelmUITestCase {
         XCTAssertFalse(undo.exists)
         reset.tap()
         XCTAssertTrue(undo.waitForExistence(timeout: 2))
+        XCTAssertGreaterThanOrEqual(undo.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(undo.frame.height, 44)
         photograph(app, "11-recent-undo")
         XCTAssertTrue(undo.waitForNonExistence(timeout: 9))
         XCTAssertEqual(historyRows(in: app).count, before + 1)
