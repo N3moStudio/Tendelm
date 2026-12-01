@@ -1,4 +1,4 @@
-name: Read simulator preparation failure
+name: Read tracker editor failures
 on:
   push:
     branches: [qa/simulator-journey-evidence]
@@ -7,23 +7,22 @@ permissions:
   contents: read
 jobs:
   inspect:
-    name: Print preparation logs
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: simulator-test-plan
+          name: app-journey-results-personal-editor
           github-token: ${{ github.token }}
-          run-id: 46713300311
+          run-id: 46719985253
           path: ${{ runner.temp }}/evidence
-      - name: Read build, simulator boot, and test enumeration logs
+      - name: Print test errors and the preceding interaction
         run: |
-          set -euo pipefail
-          ls -l "$RUNNER_TEMP/evidence"
-          for file in "$RUNNER_TEMP/evidence"/*.log "$RUNNER_TEMP/evidence"/*.txt; do
-            [[ -f "$file" ]] || continue
-            echo "::group::$(basename "$file")"
-            tail -n 85 "$file"
-            echo "::endgroup::"
-          done
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          log = (Path(os.environ["RUNNER_TEMP"]) / "evidence/tests.log").read_text(errors="replace").splitlines()
+          for i, line in enumerate(log):
+              if "error: -[" in line:
+                  print("\n".join(log[max(0, i - 21):i + 2]))
+          PY
