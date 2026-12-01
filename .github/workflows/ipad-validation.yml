@@ -1,0 +1,30 @@
+name: iPad simulator validation
+on:
+  push:
+    branches: [qa/ipad-validation]
+    paths:
+      - '.github/workflows/ipad-validation.yml'
+permissions:
+  contents: read
+jobs:
+  ipad:
+    name: iPad release checks
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
+      - name: Run iPad simulator suite
+        run: bash Scripts/check-settings.sh ipad
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ipad-test-evidence
+          include-hidden-files: true
+          path: |
+            .settings-check-*/*.json
+            .settings-check-*/*.log
+            .settings-check-*/commit.txt
+            .settings-check-*/native-exit-code.txt
+            .settings-check-*/attachments/**/*
+          retention-days: 7
