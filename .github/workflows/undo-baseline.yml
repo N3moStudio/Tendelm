@@ -1,0 +1,33 @@
+name: Read original Time Since recovery activity
+on:
+  push:
+    branches: [qa/tendelm-undo-baseline]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  activity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: app-journey-results-personal-recovery
+          path: baseline
+          run-id: 46719985253
+          github-token: ${{ github.token }}
+      - name: Print recorded XCTest activity around three failed journeys
+        shell: bash
+        run: |
+          find baseline -maxdepth 2 -type f -printf '%P\n'
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          names = ("testPreviousResetCancelSaveUndoAndRelaunch", "testRecentUndoAtLargeText", "testSwipeDeleteHistoryUndoAndRelaunch")
+          for path in Path("baseline").glob("*.log"):
+              text = path.read_text(errors="replace")
+              for name in names:
+                  test = re.search(r"Test Case '-\[.*? " + name + r"\]' started\.(.*?)Test Case '-\[.*? " + name + r"\]' (?:failed|passed)", text, re.S)
+                  if test:
+                      print(f"\n{path.name}: {name}\n{test.group(1)[-14000:]}")
+          PY
