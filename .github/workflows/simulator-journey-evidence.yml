@@ -1,0 +1,43 @@
+name: Inspect prior simulator evidence
+on:
+  push:
+    branches: [qa/simulator-journey-evidence]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  inspect:
+    name: Read original iPhone XCTest result
+    runs-on: macos-26-intel
+    timeout-minutes: 10
+    steps:
+      - run: sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
+      - uses: actions/download-artifact@v4
+        with:
+          name: app-journey-results
+          github-token: ${{ github.token }}
+          run-id: 46686741825
+          path: ${{ runner.temp }}/Original.xcresult
+      - name: Read recorded test results and timeout activity
+        run: |
+          set -euo pipefail
+          result="$RUNNER_TEMP/Original.xcresult"
+          if [[ ! -f "$result/Info.plist" ]]; then
+            result="$(find "$result" -name '*.xcresult' -type d -print -quit)"
+          fi
+          test -f "$result/Info.plist"
+          mkdir -p "$RUNNER_TEMP/evidence"
+          xcrun xcresulttool get test-results summary --path "$result" | tee "$RUNNER_TEMP/evidence/summary.json"
+          xcrun xcresulttool get test-results tests --path "$result" > "$RUNNER_TEMP/evidence/tests.json"
+          jq '.. | objects | select(.nodeType == "Test Case") | {nodeIdentifier, result}' "$RUNNER_TEMP/evidence/tests.json"
+          target="$(jq -r '.. | objects | .nodeIdentifier? // empty | select(contains("testChoosingMutedRecoloursTheAppWithoutARelaunch"))' "$RUNNER_TEMP/evidence/tests.json" | head -1)"
+          test -n "$target"
+          xcrun xcresulttool get test-results test-details --path "$result" --test-id "$target" | tee "$RUNNER_TEMP/evidence/muted-details.json"
+          xcrun xcresulttool get test-results activities --path "$result" --test-id "$target" > "$RUNNER_TEMP/evidence/muted-activities.json"
+          jq -r '.. | objects | .title? // empty' "$RUNNER_TEMP/evidence/muted-activities.json" | tail -100
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: original-journey-evidence
+          path: ${{ runner.temp }}/evidence
+          retention-days: 7
