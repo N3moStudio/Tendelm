@@ -20,6 +20,9 @@ struct NativeFilesPicker: UIViewControllerRepresentable {
         picker.delegate = context.coordinator
         picker.allowsMultipleSelection = false
         picker.shouldShowFileExtensions = true
+        #if DEBUG && targetEnvironment(simulator)
+        picker.directoryURL = NativeFilesFixtures.requestedDirectory
+        #endif
         return picker
     }
 
@@ -36,6 +39,44 @@ struct NativeFilesPicker: UIViewControllerRepresentable {
         }
 
         func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { parent.onCancel() }
+    }
+}
+
+/// The system picker can dismiss before or after delivering its delegate result.
+struct NativeFilesSelection {
+    private var request: UUID?
+    private var dismissed = false
+    private(set) var pickedURL: URL?
+
+    mutating func begin() -> UUID {
+        let id = UUID()
+        request = id
+        dismissed = false
+        pickedURL = nil
+        return id
+    }
+
+    mutating func select(_ url: URL, request id: UUID) -> Bool {
+        guard request == id, pickedURL == nil else { return false }
+        pickedURL = url
+        return true
+    }
+
+    mutating func cancel(request id: UUID) -> Bool {
+        guard request == id, pickedURL == nil else { return false }
+        request = nil
+        return true
+    }
+
+    mutating func didDismiss() {
+        dismissed = true
+    }
+
+    mutating func takeSelection() -> URL? {
+        guard dismissed, let url = pickedURL else { return nil }
+        request = nil
+        pickedURL = nil
+        return url
     }
 }
 

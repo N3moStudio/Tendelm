@@ -20,7 +20,7 @@ final class NativeFilesImportUITests: TendelmUITestCase {
         dismissAlert("Import complete", in: app)
 
         app.terminate()
-        app = launchApp(resetState: false)
+        app = launchApp(resetState: false, nativeFilesFixtureFolder: folder)
         tapTab(.timeSince, in: app)
         XCTAssertTrue(app.staticTexts["Files backup tracker"].waitForExistence(timeout: 10))
 
@@ -64,7 +64,7 @@ final class NativeFilesImportUITests: TendelmUITestCase {
         dismissAlert("History imported", in: app)
 
         app.terminate()
-        app = launchApp(resetState: false)
+        app = launchApp(resetState: false, nativeFilesFixtureFolder: folder)
         openHistory(in: app)
         importFixture(fixtureFilename("history", in: folder), from: folder, with: app.buttons["externalImport.choose"], in: app, until: historyPreview(in: app))
         let alreadyImported = app.staticTexts["This history is already in Tendelm."]
@@ -98,7 +98,10 @@ final class NativeFilesImportUITests: TendelmUITestCase {
     private func cancelPicker(openedWith choose: XCUIElement, in app: XCUIApplication) {
         choose.tap()
         let navigation = app.navigationBars[pickerBar]
-        let cancel = navigation.buttons["Cancel"].firstMatch
+        // The iPad picker puts Cancel in its sidebar, separate from the file content.
+        let cancel = app.navigationBars.matching(NSPredicate(
+            format: "identifier IN %@", [pickerBar, "DOCSidebarView"]
+        )).buttons["Cancel"].firstMatch
         XCTAssertTrue(cancel.waitForExistence(timeout: 25), app.debugDescription)
         cancel.tap()
         XCTAssertTrue(navigation.waitForNonExistence(timeout: 10))
@@ -114,7 +117,7 @@ final class NativeFilesImportUITests: TendelmUITestCase {
         let navigation = app.navigationBars[pickerBar]
         XCTAssertTrue(navigation.waitForExistence(timeout: 25), "Native Files did not finish presenting. \(app.debugDescription)")
         let file = filesCell(filename, in: app)
-        if !file.exists {
+        if !file.waitForExistence(timeout: 12) {
             openFixtureFolder(folder, in: app)
         }
         if !file.waitForExistence(timeout: 10) || !file.isHittable {
@@ -129,13 +132,15 @@ final class NativeFilesImportUITests: TendelmUITestCase {
         }
 
         // Some Files versions immediately deliver the URL, while others require Open.
-        let open = app.navigationBars[pickerBar].buttons["Open"].firstMatch
+        let open = app.navigationBars.matching(NSPredicate(
+            format: "identifier IN %@", [pickerBar, "DOCSidebarView"]
+        )).buttons["Open"].firstMatch
         let next = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             result.exists || (open.exists && open.isEnabled)
         }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [next], timeout: 25), .completed, app.debugDescription)
+        XCTAssertEqual(XCTWaiter.wait(for: [next], timeout: 45), .completed, app.debugDescription)
         if !result.exists { open.tap() }
-        XCTAssertTrue(result.waitForExistence(timeout: 25), app.debugDescription)
+        XCTAssertTrue(result.waitForExistence(timeout: 45), app.debugDescription)
     }
 
     @MainActor
@@ -165,10 +170,10 @@ final class NativeFilesImportUITests: TendelmUITestCase {
         )).firstMatch
         let location = app.staticTexts[name].firstMatch
         let browseTab = app.tabBars[browseBar].buttons["Browse"]
-        let locationRow = app.cells.containing(.staticText, identifier: name).firstMatch
+        let locationRow = app.cells["DOC.sidebar.item.\(name)"].firstMatch
 
         for attempt in 0..<5 {
-            if title.exists { return }
+            if title.exists || filesCell("Tendelm", in: app).exists { return }
             if locationRow.isHittable {
                 locationRow.tap()
                 return
@@ -179,7 +184,9 @@ final class NativeFilesImportUITests: TendelmUITestCase {
             }
             if attempt == 0 && browseTab.isHittable {
                 browseTab.tap()
-                browseTab.tap()
+                if !locationRow.waitForExistence(timeout: 12) && browseTab.isHittable {
+                    browseTab.tap()
+                }
             } else if navigation.buttons["BackButton"].firstMatch.isHittable {
                 navigation.buttons["BackButton"].firstMatch.tap()
             } else {

@@ -4,20 +4,23 @@ import TendelmCore
 
 /// Writes fixtures to the Debug simulator app's Files-visible Documents folder.
 enum NativeFilesFixtures {
-    @MainActor
-    static func stageIfRequested() {
+    static var requestedDirectory: URL? {
         guard UITestSupport.isRunningUITests,
               let folder = ProcessInfo.processInfo.environment["TENDELM_UI_TEST_FILES_FOLDER"],
               folder.hasPrefix("QA-Files-"),
-              !folder.contains("/") else { return }
+              !folder.contains("/") else { return nil }
+        return FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
+            .appendingPathComponent(folder, isDirectory: true)
+    }
 
-        let suffix = folder.suffix(8)
+    @MainActor
+    static func stageIfRequested() {
+        guard let fixtures = requestedDirectory else { return }
+        let suffix = fixtures.lastPathComponent.suffix(8)
+        guard !FileManager.default.fileExists(atPath: fixtures.path) else { return }
+
         do {
-            let documents = try FileManager.default.url(
-                for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true
-            )
-            let fixtures = documents.appendingPathComponent(folder, isDirectory: true)
-            try FileManager.default.createDirectory(at: fixtures, withIntermediateDirectories: false)
+            try FileManager.default.createDirectory(at: fixtures, withIntermediateDirectories: true)
             try backup().write(to: fixtures.appendingPathComponent("QA-backup-\(suffix)"), options: .atomic)
             try Data("{\"formatVersion\":".utf8)
                 .write(to: fixtures.appendingPathComponent("QA-malformed-\(suffix)"), options: .atomic)

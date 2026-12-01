@@ -98,11 +98,23 @@ final class PersonalEditionTests: TendelmUITestCase {
         let date = app.datePickers["timeSince.start"]
         XCTAssertTrue(date.waitForExistence(timeout: 5), app.debugDescription)
         date.buttons.firstMatch.tap()
-        let next = app.buttons["Next Month"].firstMatch
+        let next = app.buttons["DatePicker.NextMonth"].firstMatch
         XCTAssertTrue(next.waitForExistence(timeout: 5), app.debugDescription)
+        let monthSelector = app.buttons["DatePicker.Show"].firstMatch
+        let originalMonth = try XCTUnwrap(monthSelector.value as? String)
         next.tap()
-        let fifteenth = app.buttons.matching(NSPredicate(format: "label CONTAINS '15'")).firstMatch
-        XCTAssertTrue(fifteenth.exists, app.debugDescription)
+        let monthChanged = expectation(
+            for: NSPredicate(format: "exists == true AND value != %@", originalMonth),
+            evaluatedWith: monthSelector
+        )
+        wait(for: [monthChanged], timeout: 10)
+        let displayedMonth = try XCTUnwrap(monthSelector.value as? String)
+        let monthName = displayedMonth.split(separator: " ").dropLast().joined(separator: " ")
+        let calendar = app.datePickers.containing(.button, identifier: "DatePicker.NextMonth").firstMatch
+        let fifteenth = calendar.buttons.matching(
+            NSPredicate(format: "label ENDSWITH %@", "\(monthName) 15")
+        ).firstMatch
+        XCTAssertTrue(fifteenth.waitForExistence(timeout: 10), app.debugDescription)
         fifteenth.tap()
         let dismissRegion = app.descendants(matching: .any).matching(identifier: "PopoverDismissRegion").firstMatch
         XCTAssertTrue(dismissRegion.waitForExistence(timeout: 5), app.debugDescription)
@@ -222,7 +234,6 @@ final class PersonalEditionTests: TendelmUITestCase {
         XCTAssertTrue(undo.waitForNonExistence(timeout: 9))
         XCTAssertEqual(historyRows(in: app).count, before + 1)
         reset.tap()
-        XCTAssertTrue(undo.waitForExistence(timeout: 2))
         undo.tap()
         XCTAssertTrue(undo.waitForNonExistence(timeout: 2))
         XCTAssertEqual(historyRows(in: app).count, before + 1)

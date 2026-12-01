@@ -61,7 +61,7 @@ jobs:
   simulator-products:
     needs: preflight
     name: Build simulator test products
-    runs-on: macos-26-intel
+    runs-on: macos-26
     timeout-minutes: 40
     outputs:
       phone_matrix: ${{ steps.prepare.outputs.phone_matrix }}
@@ -94,7 +94,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.simulator-products.outputs.phone_matrix) }}
-    runs-on: macos-26-intel
+    runs-on: macos-26
     timeout-minutes: 82
     steps:
       - uses: actions/checkout@v4
@@ -124,7 +124,7 @@ jobs:
       fail-fast: false
       matrix:
         name: [unit, ipad]
-    runs-on: macos-26-intel
+    runs-on: macos-26
     timeout-minutes: 82
     steps:
       - uses: actions/checkout@v4

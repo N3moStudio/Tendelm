@@ -20,12 +20,12 @@ struct BackupSettingsContainer<Content: View>: View {
 
     @AppStorage("lastExportAt") private var lastExportAt: Double = 0
 
-    @State private var pickedFile: URL?
+    @State private var fileSelection = NativeFilesSelection()
     @State private var importTask: Task<Void, Never>?
     @State private var importRequest: UUID?
     private var isShowingImporter: Bool {
         if case .files = presentedSheet { return true }
-        return pickedFile != nil || importRequest != nil
+        return fileSelection.pickedURL != nil || importRequest != nil
     }
     @State private var isExporting = false
     @State private var exportTask: Task<Void, Never>?
@@ -45,18 +45,18 @@ struct BackupSettingsContainer<Content: View>: View {
             exportTask?.cancel()
             importTask?.cancel()
             importRequest = nil
-            pickedFile = nil
+            fileSelection = NativeFilesSelection()
         }
         .sheet(item: $presentedSheet, onDismiss: finishSheet) { sheet in
             switch sheet {
             case .files(let request):
                 NativeFilesPicker(onPick: { url in
-                    guard case .files(let active) = presentedSheet, active == request else { return }
-                    pickedFile = url
-                    presentedSheet = nil
+                    guard fileSelection.select(url, request: request) else { return }
+                    if case .files = presentedSheet { presentedSheet = nil }
+                    readPickedBackup()
                 }, onCancel: {
-                    guard case .files(let active) = presentedSheet, active == request else { return }
-                    presentedSheet = nil
+                    guard fileSelection.cancel(request: request) else { return }
+                    if case .files = presentedSheet { presentedSheet = nil }
                 })
                 .ignoresSafeArea()
             case .helper(let site):
@@ -103,7 +103,7 @@ struct BackupSettingsContainer<Content: View>: View {
     private var section: some View {
         Group {
             Section {
-                Button { presentedSheet = .files(UUID()) } label: {
+                Button { presentedSheet = .files(fileSelection.begin()) } label: {
                     SettingsRow(title: "Choose backup file", symbol: "doc")
                 }
                 .disabled(isExporting || presentedSheet != nil || isShowingImporter)
@@ -196,11 +196,15 @@ struct BackupSettingsContainer<Content: View>: View {
         }
     }
 
-    private func finishSheet() {
-        if let url = pickedFile {
-            pickedFile = nil
+    private func readPickedBackup() {
+        if let url = fileSelection.takeSelection() {
             readBackup(url)
         }
+    }
+
+    private func finishSheet() {
+        fileSelection.didDismiss()
+        readPickedBackup()
         if let error = shareError {
             presentedAlert = .exportFailed(error)
             shareError = nil

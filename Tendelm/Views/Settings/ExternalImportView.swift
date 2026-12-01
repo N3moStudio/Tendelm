@@ -8,12 +8,12 @@ struct ExternalImportView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.calendar) private var calendar
     private struct FilesRequest: Identifiable {
-        let id = UUID()
+        let id: UUID
     }
 
     @State private var pickerRequest: FilesRequest?
-    @State private var pickedFile: URL?
-    private var showsPicker: Bool { pickerRequest != nil || pickedFile != nil }
+    @State private var fileSelection = NativeFilesSelection()
+    private var showsPicker: Bool { pickerRequest != nil || fileSelection.pickedURL != nil }
     @State private var helper: ImportHelperSite?
     @State private var isReading = false
     @State private var readTask: Task<Void, Never>?
@@ -31,7 +31,7 @@ struct ExternalImportView: View {
                     .font(.headline)
                 Text("Choose or paste a daily export from Streaks or Habitify. You'll see a preview before anything is added.")
                     .foregroundStyle(Color.kadoForegroundSecondary)
-                Button("Choose a file", systemImage: "doc") { pickerRequest = FilesRequest() }
+                Button("Choose a file", systemImage: "doc") { pickerRequest = FilesRequest(id: fileSelection.begin()) }
                     .disabled(isReading || showsPicker || helper != nil)
                     .accessibilityIdentifier("externalImport.choose")
                 let pasteLayout = typeSize.isAccessibilitySize
@@ -137,13 +137,13 @@ struct ExternalImportView: View {
         .navigationTitle("Import history")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $helper) { ImportHelperBrowser(site: $0) }
-        .sheet(item: $pickerRequest, onDismiss: openPickedFile) { request in
+        .sheet(item: $pickerRequest, onDismiss: finishPicker) { request in
             NativeFilesPicker(onPick: { url in
-                guard pickerRequest?.id == request.id else { return }
-                pickedFile = url
+                guard fileSelection.select(url, request: request.id) else { return }
                 pickerRequest = nil
+                openPickedFile()
             }, onCancel: {
-                guard pickerRequest?.id == request.id else { return }
+                guard fileSelection.cancel(request: request.id) else { return }
                 pickerRequest = nil
             })
             .ignoresSafeArea()
@@ -154,7 +154,7 @@ struct ExternalImportView: View {
         .onDisappear {
             readTask?.cancel()
             pickerRequest = nil
-            pickedFile = nil
+            fileSelection = NativeFilesSelection()
         }
     }
 
@@ -177,10 +177,13 @@ struct ExternalImportView: View {
         } catch { showError(error) }
     }
 
+    private func finishPicker() {
+        fileSelection.didDismiss()
+        openPickedFile()
+    }
+
     private func openPickedFile() {
-        guard let url = pickedFile else { return }
-        pickedFile = nil
-        guard !isReading else { return }
+        guard !isReading, let url = fileSelection.takeSelection() else { return }
         isReading = true
         readTask = Task {
             defer { isReading = false }

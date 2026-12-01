@@ -11,9 +11,9 @@ import sys
 
 
 UI_TARGET = "TendelmUITests"
-# 857 tests in the previous full run, plus seven regression cases. Count the
-# expected Observation failure as a recorded test and allow new tests to run.
-MINIMUM_UNIT_TESTS = 864
+# Build 17 recorded 864 tests. The native Files handoff adds three regressions.
+# The expected Observation failure counts toward the recorded total.
+MINIMUM_UNIT_TESTS = 867
 EXCLUDED = {"ScreenshotTests", "HomeScreenWidgetTests"}
 PHONE_CLASSES = {
     "appearance-light": {
@@ -51,46 +51,53 @@ def run(*command, timeout, log=None):
             print(line)
 
 
-def simulator_destination(device, evidence):
-    # The serial Xcode action owns first boot, as in the repository's Makefile.
-    command = ["make", "sim"]
-    if device == "iPad":
-        inventory = run("xcrun", "simctl", "list", "devices", "available", "-j", timeout=90)
-        (evidence / "available-ipads.json").write_text(inventory)
-        runtimes = json.loads(inventory)["devices"]
-        for runtime in sorted(runtimes, key=lambda name: tuple(map(int, re.findall(r"\d+", name))), reverse=True):
-            if ".iOS-" not in runtime:
-                continue
-            pads = [candidate for candidate in runtimes[runtime] if candidate["name"].startswith("iPad")]
-            if pads:
-                break
-        else:
-            raise RuntimeError("No available iPad simulator.")
-        model = next((candidate["name"] for candidate in pads if "Air" in candidate["name"]), pads[0]["name"])
-        command.append(f"SIMULATOR={model}")
+def simulator_destination(family, evidence):
+    # Each hosted job owns its VM. Reuse an installed device so that XCTest
+    # does not spend its first app launch initializing a freshly created OS.
+    command = ("xcrun", "simctl", "list", "devices", "available", "-j")
+    try:
+        inventory = run(*command, timeout=150)
+    except subprocess.TimeoutExpired:
+        print("Retrying the simulator inventory after CoreSimulator startup.", flush=True)
+        inventory = run(*command, timeout=150)
+    (evidence / "available-devices.json").write_text(inventory)
+    runtimes = json.loads(inventory)["devices"]
+    ios = sorted(
+        (runtime for runtime in runtimes if ".iOS-" in runtime),
+        key=lambda runtime: tuple(map(int, re.findall(r"\d+", runtime))),
+        reverse=True,
+    )
+    for runtime in ios:
+        candidates = [device for device in runtimes[runtime] if device["name"].startswith(family)]
+        if candidates:
+            preferred = "iPhone 17 Pro" if family == "iPhone" else "iPad Air"
+            device = next((item for item in candidates if item["name"] == preferred), None)
+            if device is None:
+                device = next((item for item in candidates if item["name"].startswith(preferred)), candidates[0])
+            (evidence / "destination.json").write_text(json.dumps(
+                {"runtime": runtime, "name": device["name"], "udid": device["udid"]}, indent=2,
+            ) + "\n")
+            return device["udid"]
+    raise RuntimeError(f"No available {family} simulator.")
 
-    run(*command, timeout=180, log=evidence / "create-simulator.log")
-    name = f"Tendelm {Path.cwd().name}"
-    (evidence / "destination.json").write_text(json.dumps({"name": name, "family": device}, indent=2) + "\n")
-    return name
 
-
-def configure_dark_appearance(evidence, name):
-    inventory = run("xcrun", "simctl", "list", "devices", "available", "-j", timeout=90)
-    (evidence / "dark-mode-device-inventory.json").write_text(inventory)
-    devices = json.loads(inventory)["devices"]
-    simulator = next((item for items in devices.values() for item in items if item["name"] == name), None)
-    if simulator is None:
-        raise RuntimeError(f"Could not resolve the dedicated simulator '{name}'.")
-    udid = simulator["udid"]
-    if simulator["state"] == "Shutdown":
-        run("xcrun", "simctl", "boot", udid, timeout=150, log=evidence / "dark-mode-boot.log")
-    run("xcrun", "simctl", "bootstatus", udid, timeout=600, log=evidence / "dark-mode-bootstatus.log")
-    run("xcrun", "simctl", "ui", udid, "appearance", "dark", timeout=120)
-    appearance = run("xcrun", "simctl", "ui", udid, "appearance", timeout=120)
-    (evidence / "dark-mode-appearance.txt").write_text(appearance)
-    if appearance.strip().lower() != "dark":
-        raise RuntimeError(f"The dedicated simulator did not enter Dark appearance: {appearance.strip()}")
+def prepare_ui_simulator(root, evidence, udid, dark):
+    run("xcrun", "simctl", "bootstatus", udid, "-b", timeout=600, log=evidence / "boot.log")
+    apps = list((root / "Products").glob("*-iphonesimulator/Tendelm.app"))
+    if len(apps) != 1:
+        raise RuntimeError(f"Expected a single simulator Tendelm.app, found {apps}.")
+    if dark:
+        run("xcrun", "simctl", "ui", udid, "appearance", "dark", timeout=120)
+        appearance = run("xcrun", "simctl", "ui", udid, "appearance", timeout=120)
+        (evidence / "dark-mode-appearance.txt").write_text(appearance)
+        if appearance.strip().lower() != "dark":
+            raise RuntimeError(f"The simulator reported appearance {appearance.strip()!r}.")
+    run("xcrun", "simctl", "install", udid, str(apps[0]), timeout=180, log=evidence / "install.log")
+    # Warm the actual app rather than consuming a test case on the first launch.
+    # Each XCTest subsequently launches its own fixtures and launch arguments.
+    run("xcrun", "simctl", "launch", udid, "com.n3mostudio.tendelm",
+        timeout=150, log=evidence / "first-launch.log")
+    run("xcrun", "simctl", "terminate", udid, "com.n3mostudio.tendelm", timeout=90)
 
 
 def xctestrun(root):
@@ -100,10 +107,10 @@ def xctestrun(root):
     return files[0]
 
 
-def test_command(root, name):
+def test_command(root, udid):
     return [
         "xcodebuild", "test-without-building", "-xctestrun", str(xctestrun(root)),
-        "-destination", f"platform=iOS Simulator,name={name}", "-parallel-testing-enabled", "NO",
+        "-destination", f"platform=iOS Simulator,id={udid}", "-parallel-testing-enabled", "NO",
     ]
 
 
@@ -240,16 +247,18 @@ def test(root, evidence, lane):
         selected = plan["shards"][lane]
         expected = len(selected)
     (evidence / "selected-tests.txt").write_text("\n".join(selected) + "\n")
-    name = simulator_destination("iPad" if lane == "ipad" else "iPhone", evidence)
-    # The native Files XCTest suite starts and waits for Apple's real Files app itself.
-    if lane == "appearance-dark":
-        configure_dark_appearance(evidence, name)
+    udid = simulator_destination("iPad" if lane == "ipad" else "iPhone", evidence)
+    if lane != "unit":
+        prepare_ui_simulator(root, evidence, udid, dark=lane == "appearance-dark")
+    # Files journeys also navigate the OS document browser and relaunch the app.
+    time_allowance = 600 if lane in {"native-files", "ipad"} else 300
     result = evidence / "Tests.xcresult"
     failure = None
     try:
         run(
-            *test_command(root, name), "-resultBundlePath", str(result), "-test-timeouts-enabled", "YES",
-            "-default-test-execution-time-allowance", "300", "-maximum-test-execution-time-allowance", "420",
+            *test_command(root, udid), "-resultBundlePath", str(result), "-test-timeouts-enabled", "YES",
+            "-default-test-execution-time-allowance", str(time_allowance),
+            "-maximum-test-execution-time-allowance", str(time_allowance + 120),
             "-collect-test-diagnostics", "never",
             *(f"-only-testing:{test}" for test in selected), timeout=3300, log=evidence / "tests.log",
         )
