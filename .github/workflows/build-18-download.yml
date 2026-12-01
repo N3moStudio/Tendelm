@@ -1,0 +1,50 @@
+name: Download Tendelm build 18
+on:
+  push:
+    branches: [qa/build-18-download]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  deliver:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46755149383
+          name: Tendelm-personal-IPA
+          path: ${{ runner.temp }}/package
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46755149383
+          name: package-evidence
+          path: ${{ runner.temp }}/inspection
+      - name: Verify the exact device IPA and prepare the download
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import shutil
+
+          temp = Path(os.environ["RUNNER_TEMP"])
+          ipa, = (temp / "package").rglob("*.ipa")
+          receipt, = (temp / "inspection").rglob("package-inspection.json")
+          details = json.loads(receipt.read_text())
+          digest = hashlib.sha256(ipa.read_bytes()).hexdigest()
+          assert digest == details["sha256"] and ipa.stat().st_size == details["bytes"]
+          assert (details["version"], str(details["build"]), details["zip_integrity"]) == ("1.0.13", "18", "passed")
+          target = temp / "Tendelm-1.0.13-build-18.ipa"
+          shutil.copyfile(ipa, target)
+          print(f"{target.name}  {ipa.stat().st_size} bytes  SHA-256 {digest}")
+          PY
+      - name: Offer the IPA directly
+        uses: actions/upload-artifact@v7
+        with:
+          archive: false
+          path: ${{ runner.temp }}/Tendelm-1.0.13-build-18.ipa
+          if-no-files-found: error
