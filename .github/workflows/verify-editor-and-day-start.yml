@@ -1,0 +1,37 @@
+name: Tracker editing and day-start verification
+on:
+  push:
+    branches: [qa/editor-settings-retry]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-26-intel
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 1d5fcc02b2906f371560a0534f9a249a39bfb65f
+      - run: sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
+      - name: Create the dedicated iPhone
+        run: make sim
+      - name: Verify scheduled start, create and undo, and changing the day boundary
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/editor"
+          xcodebuild test -project Tendelm.xcodeproj -scheme Tendelm \
+            -destination "platform=iOS Simulator,name=Tendelm Tendelm" -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 350 \
+            -only-testing:TendelmUITests/PersonalEditionTests/testScheduledTrackerStartsAutomatically \
+            -only-testing:TendelmUITests/PersonalEditionTests/testCreateResetUndoEditAndRelaunch \
+            -only-testing:TendelmUITests/DayStartPickerTests/testAnAfternoonHourCanBeChosen \
+            -resultBundlePath "$RUNNER_TEMP/editor/Editor.xcresult" 2>&1 | tee "$RUNNER_TEMP/editor/tests.log" | tail -n 100
+      - if: always()
+        run: |
+          xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/editor/Editor.xcresult" --format json | tee "$RUNNER_TEMP/editor/summary.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tracker-editor-and-day-start
+          path: ${{ runner.temp }}/editor
+          retention-days: 7
