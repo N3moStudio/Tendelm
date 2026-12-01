@@ -3,7 +3,9 @@ on:
   workflow_dispatch:
   pull_request:
     branches: [personal]
+    types: [opened, synchronize, reopened, labeled]
     paths:
+      - 'Makefile'
       - 'Tendelm/**'
       - 'TendelmTests/**'
       - 'TendelmUITests/**'
@@ -21,7 +23,7 @@ concurrency:
 jobs:
   release-checks:
     name: Unit, iPhone and iPad release checks
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -40,7 +42,7 @@ jobs:
 
   app-journeys:
     name: iPhone user journeys
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
@@ -61,4 +63,29 @@ jobs:
         with:
           name: app-journey-results
           path: ${{ runner.temp }}/Journeys.xcresult
+          retention-days: 7
+
+  ipa:
+    name: Build and inspect personal IPA
+    if: contains(github.event.pull_request.labels.*.name, 'build-ipa')
+    runs-on: macos-26-intel
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
+      - run: bash Scripts/package-personal.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Tendelm-personal-IPA
+          include-hidden-files: true
+          if-no-files-found: error
+          path: .build-personal-*/*.ipa
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: package-evidence
+          include-hidden-files: true
+          path: |
+            .build-personal-*/*.log
+            .build-personal-*/*.json
           retention-days: 7
