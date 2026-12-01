@@ -46,16 +46,19 @@ final class PersonalEditionTests: TendelmUITestCase {
         XCTAssertEqual(historyRows(in: app).count, before)
         previous.tap()
         photograph(app, "09-previous-reset-picker")
-        app.buttons["timeSince.previous.save"].tap()
-        XCTAssertTrue(previous.waitForExistence(timeout: 5))
-        XCTAssertEqual(historyRows(in: app).count, before + 1)
-        XCTAssertTrue(app.buttons["timeSince.undo"].exists)
-        app.buttons["timeSince.undo"].tap()
-        XCTAssertTrue(app.buttons["timeSince.undo"].waitForNonExistence(timeout: 2))
+        let save = app.buttons["timeSince.previous.save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        let undo = app.buttons["timeSince.undo"]
+        save.tap()
+        // Activate the short-lived control before querying the whole history.
+        undo.tap()
+        XCTAssertTrue(undo.waitForNonExistence(timeout: 2))
         XCTAssertEqual(historyRows(in: app).count, before)
         previous.tap()
-        app.buttons["timeSince.previous.save"].tap()
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        save.tap()
         XCTAssertTrue(previous.waitForExistence(timeout: 5))
+        XCTAssertEqual(historyRows(in: app).count, before + 1)
         app.terminate()
         app = launchApp(resetState: false)
         tapTab(.timeSince, in: app)
@@ -241,9 +244,8 @@ final class PersonalEditionTests: TendelmUITestCase {
         rows.firstMatch.swipeLeft()
         let delete = app.buttons[deleteID]
         XCTAssertTrue(delete.waitForExistence(timeout: 3))
-        delete.tap()
         let undo = app.buttons["timeSince.undo"]
-        XCTAssertTrue(undo.waitForExistence(timeout: 2))
+        delete.tap()
         undo.tap()
         XCTAssertTrue(undo.waitForNonExistence(timeout: 2))
         XCTAssertEqual(historyRows(in: app).count, count)
@@ -251,6 +253,7 @@ final class PersonalEditionTests: TendelmUITestCase {
         app.descendants(matching: .any).matching(identifier: rowID).firstMatch.swipeLeft()
         XCTAssertTrue(delete.waitForExistence(timeout: 3))
         delete.tap()
+        XCTAssertTrue(undo.waitForExistence(timeout: 2))
         photograph(app, "12-deleted-history-undo")
         XCTAssertTrue(undo.waitForNonExistence(timeout: 9))
         XCTAssertEqual(historyRows(in: app).count, count - 1)
@@ -274,21 +277,20 @@ final class PersonalEditionTests: TendelmUITestCase {
         let app = launchApp(seedProduction: true, seedTimeSince: true,
             contentSize: "UICTContentSizeCategoryAccessibilityXXXL")
         tapTab(.timeSince, in: app)
-        buttons("timeSince.detail.", in: app).firstMatch.tap()
+        let tracker = buttons("timeSince.detail.", in: app)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Nail biting")).firstMatch
+        scrollTo(tracker, in: app)
+        tracker.tap()
         let reset = app.buttons["timeSince.detail.reset"]
-        XCTAssertTrue(reset.waitForExistence(timeout: 5))
-        for _ in 0..<6 {
-            if reset.isHittable { break }
-            app.swipeUp()
-        }
-        XCTAssertTrue(reset.isHittable)
-        reset.tap()
+        scrollTo(reset, in: app)
         let undo = app.buttons["timeSince.undo"]
-        XCTAssertTrue(undo.waitForExistence(timeout: 2))
-        photograph(app, "13-large-text-undo")
-        XCTAssertTrue(undo.isHittable)
+        reset.tap()
         undo.tap()
         XCTAssertTrue(undo.waitForNonExistence(timeout: 2))
+        app.swipeDown()
+        XCTAssertTrue(app.staticTexts["Time since start"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Time since last reset"].exists)
+        photograph(app, "13-large-text-after-undo")
     }
 
     @MainActor
