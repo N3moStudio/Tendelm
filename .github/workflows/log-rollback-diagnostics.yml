@@ -90,7 +90,7 @@ jobs:
             print("PROBE \(method) \(operation): live \(habit.completions?.map { "\($0.value):\($0.note ?? "-"):\($0.isDeleted)" } ?? []) dirty=\(context.hasChanges) name=\(habit.name) db=\(saved.map(\.value))")
           }
           try await MainActor.run {
-            for method in ["rollback", "process", "undo", "undo-rollback", "restore", "transaction"] {
+            for method in ["restore", "transaction"] {
               for operation in ["update", "insert", "delete"] { try probe(method, operation) }
             }
           }
