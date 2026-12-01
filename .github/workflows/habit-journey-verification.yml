@@ -42,9 +42,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        name: [habit-history, habit-logging]
+        name: [archive, completion-history, day-edit, habit-logging]
     runs-on: macos-26-intel
-    timeout-minutes: 82
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
       - run: sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
@@ -53,11 +53,38 @@ jobs:
           name: simulator-test-products
           path: ${{ runner.temp }}/simulator-products
       - name: Run a serial journey shard
+        timeout-minutes: 45
         env:
           SHARD: ${{ matrix.name }}
         run: |
           set -euo pipefail
           tar -xzf "$RUNNER_TEMP/simulator-products/simulator-products.tar.gz" -C "$RUNNER_TEMP/simulator-products"
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          classes = {
+              "archive": "ArchivedHabitsTests",
+              "completion-history": "CompletionHistoryTests",
+              "day-edit": "DayEditPopoverTests",
+          }
+          lane = os.environ["SHARD"]
+          if lane in classes:
+              plan_path = Path(os.environ["RUNNER_TEMP"], "simulator-products", "test-plan.json")
+              plan = json.loads(plan_path.read_text())
+              prefix = f"TendelmUITests/{classes[lane]}/"
+              history = plan["shards"]["habit-history"]
+              partitions = {
+                  name: [test for test in history if test.split("/")[1] == class_name]
+                  for name, class_name in classes.items()
+              }
+              assert sorted(test for tests in partitions.values() for test in tests) == sorted(history)
+              tests = partitions[lane]
+              assert tests and all(test.startswith(prefix) for test in tests)
+              plan["shards"][lane] = tests
+              plan_path.write_text(json.dumps(plan, indent=2) + "\n")
+          PY
           python3 Scripts/simulator-regression.py "$SHARD" "$RUNNER_TEMP/simulator-products" "$RUNNER_TEMP/evidence"
       - name: Show failed test activity
         if: failure()
