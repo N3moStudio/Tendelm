@@ -1,0 +1,88 @@
+name: Verify habit journeys
+on:
+  push:
+    branches: [qa/habit-journey-verification]
+permissions:
+  contents: read
+concurrency:
+  group: habit-journey-verification
+  cancel-in-progress: true
+
+jobs:
+  simulator-products:
+    name: Build simulator test products
+    runs-on: macos-26-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
+      - name: Build and plan test shards
+        id: prepare
+        run: python3 Scripts/simulator-regression.py prepare "$RUNNER_TEMP/DerivedData" "$RUNNER_TEMP/preparation"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: simulator-test-products
+          path: ${{ runner.temp }}/preparation/simulator-products.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: simulator-test-plan
+          path: |
+            ${{ runner.temp }}/preparation/*.json
+            ${{ runner.temp }}/preparation/*.log
+            ${{ runner.temp }}/preparation/*.txt
+          retention-days: 7
+
+  app-journeys:
+    name: iPhone user journeys (${{ matrix.name }})
+    needs: simulator-products
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [habit-history, habit-logging]
+    runs-on: macos-26-intel
+    timeout-minutes: 82
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
+      - uses: actions/download-artifact@v4
+        with:
+          name: simulator-test-products
+          path: ${{ runner.temp }}/simulator-products
+      - name: Run a serial journey shard
+        env:
+          SHARD: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          tar -xzf "$RUNNER_TEMP/simulator-products/simulator-products.tar.gz" -C "$RUNNER_TEMP/simulator-products"
+          python3 Scripts/simulator-regression.py "$SHARD" "$RUNNER_TEMP/simulator-products" "$RUNNER_TEMP/evidence"
+      - name: Show failed test activity
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          import re
+
+          path = Path(os.environ["RUNNER_TEMP"], "evidence", "tests.log")
+          if path.exists():
+              activity = []
+              for line in path.read_text(errors="replace").splitlines():
+                  if line.startswith("Test Case "):
+                      if re.search(r"failed \(", line):
+                          print("\n".join(activity[-105:]))
+                          print(line)
+                      activity = []
+                  else:
+                      activity.append(line)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: app-journey-results-${{ matrix.name }}
+          path: ${{ runner.temp }}/evidence
+          retention-days: 7
+

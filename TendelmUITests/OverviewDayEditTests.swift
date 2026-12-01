@@ -84,19 +84,21 @@ final class OverviewDayEditTests: TendelmUITestCase {
         }
         let cell = try XCTUnwrap(done, "No binary habit with an empty today in the seed.")
 
+        let cellID = cell.identifier
         toggle.tap()
         capture(app, "overview-binary-marked-done")
         XCTAssertTrue(
             toggle.waitForNonExistence(timeout: 5),
             "The toggle should dismiss the popover."
         )
-        let completed = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label CONTAINS %@", "completed"),
-            object: cell
-        )
-        XCTAssertEqual(
-            XCTWaiter().wait(for: [completed], timeout: 5), .completed,
-            "The cell should now read as completed; its label is \(cell.label)."
+        // Resolve the edited cell by ID: the list can re-render and replace
+        // the accessibility element while the popover is being dismissed.
+        let completed = app.buttons.matching(
+            NSPredicate(format: "identifier == %@ AND label ENDSWITH %@", cellID, ", completed")
+        ).firstMatch
+        XCTAssertTrue(
+            completed.waitForExistence(timeout: 10),
+            "The cell should now read as completed; its label is \(app.buttons[cellID].label)."
         )
     }
 

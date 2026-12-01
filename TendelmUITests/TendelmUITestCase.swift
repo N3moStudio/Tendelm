@@ -76,11 +76,13 @@ class TendelmUITestCase: XCTestCase {
         seedRecentlyDeleted: Bool = false,
         contentSize: String? = nil,
         scheduledStartOffset: TimeInterval? = nil,
-        clipboardText: String? = nil
+        clipboardText: String? = nil,
+        holdDayCompletionCelebration: Bool = false
     ) -> XCUIApplication {
         let app = XCUIApplication()
         if let clipboardText { app.launchEnvironment["TENDELM_UI_TEST_CLIPBOARD"] = clipboardText }
         app.launchArguments = ["-uiTestRun"]
+        if holdDayCompletionCelebration { app.launchArguments.append("-uiTestHoldDayCompletionCelebration") }
         if let scheduledStartOffset { app.launchArguments += ["-uiTestScheduledStartOffset", String(scheduledStartOffset)] }
         if seedTimeSince { app.launchArguments.append("-uiTestSeedTimeSince") }
         if seedRecentlyDeleted { app.launchArguments.append("-uiTestSeedRecentlyDeleted") }
@@ -352,6 +354,13 @@ class TendelmUITestCase: XCTestCase {
         )
     }
 
+    /// Taps the row's label area, clear of its quick-log controls and reorder handle.
+    @MainActor
+    func tapTodayRowDetail(_ row: XCUIElement, in app: XCUIApplication) {
+        scrollTo(row, in: app)
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.32, dy: 0.5)).tap()
+    }
+
     /// Pushes Today rows in turn until the detail shows the button with
     /// `marker`, stays there, and returns the habit's id — read off the
     /// row's identifier before the push, since that is the only place
@@ -378,7 +387,7 @@ class TendelmUITestCase: XCTestCase {
         for index in 0..<rows.count {
             let row = rows.element(boundBy: index)
             let habitID = UUID(uuidString: String(row.identifier.dropFirst("today.row.".count)))
-            row.tap()
+            tapTodayRowDetail(row, in: app)
             XCTAssertTrue(
                 scoreCard.waitForExistence(timeout: 10),
                 "Tapping a Today row should push its detail.",

@@ -134,7 +134,7 @@ final class LogValueSheetTests: TendelmUITestCase {
     /// Opens details, then taps the counter's value.
     @MainActor
     private func openLogSheet(fromRow row: String, in app: XCUIApplication) {
-        element(ofRow: row, in: app).tap()
+        tapTodayRowDetail(element(ofRow: row, in: app), in: app)
         let value = app.buttons["habitDetail.setValue"]
         XCTAssertTrue(value.waitForExistence(timeout: 5))
         value.tap()
