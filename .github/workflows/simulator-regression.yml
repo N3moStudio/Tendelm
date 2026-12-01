@@ -156,12 +156,26 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
       - run: bash Scripts/package-personal.sh
-      - uses: actions/upload-artifact@v4
+      - name: Name the verified IPA for download
+        id: download
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import shutil
+          from pathlib import Path
+          ipa, = Path.cwd().glob(".build-personal-*/*.ipa")
+          inspection = json.loads((ipa.parent / "package-inspection.json").read_text())
+          download = Path(os.environ["RUNNER_TEMP"]) / f"{ipa.stem}-build-{inspection['build']}.ipa"
+          shutil.copyfile(ipa, download)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"path={download}", file=output)
+          PY
+      - uses: actions/upload-artifact@v7
         with:
-          name: Tendelm-personal-IPA
-          include-hidden-files: true
+          archive: false
           if-no-files-found: error
-          path: .build-personal-*/*.ipa
+          path: ${{ steps.download.outputs.path }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

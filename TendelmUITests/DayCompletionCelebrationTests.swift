@@ -39,11 +39,17 @@ final class DayCompletionCelebrationTests: TendelmUITestCase {
         waitForTodayRows(in: app)
 
         let rows = todayRows(in: app)
-        XCTAssertEqual(rows.count, 1)
-        let row = rows.firstMatch
+        // SwiftUI can expose both the List cell and the combined row
+        // under the same identifier. Count habits by identity.
+        let habitIDs = Set(rows.allElementsBoundByIndex.map(\.identifier))
+        XCTAssertEqual(habitIDs.count, 1, "The fixture should contain exactly one habit.")
+        let rowID = rows.firstMatch.identifier
+        let row = rows.matching(
+            NSPredicate(format: "identifier == %@ AND label == %@", rowID, "Stretch, not done")
+        ).firstMatch
         let caption = app.descendants(matching: .any)[AccessibilityID.Celebration.caption]
         XCTAssertFalse(caption.exists, "Creating the incomplete habit should not celebrate.")
-        XCTAssertEqual(row.label, "Stretch, not done")
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "The habit should start incomplete.")
 
         // The completion button belongs to the combined row. Its touch
         // target immediately precedes the separately accessible reorder
@@ -58,8 +64,10 @@ final class DayCompletionCelebrationTests: TendelmUITestCase {
             .withOffset(CGVector(dx: checkmarkX - rowFrame.minX, dy: 0))
             .tap()
 
-        let done = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Stretch, done"), object: row)
-        XCTAssertEqual(XCTWaiter.wait(for: [done], timeout: 10), .completed, "The checkmark should complete the habit.")
+        let done = rows.matching(
+            NSPredicate(format: "identifier == %@ AND label == %@", rowID, "Stretch, done")
+        ).firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 10), "The checkmark should complete the same habit.")
         return caption
     }
 }

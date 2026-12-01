@@ -31,11 +31,9 @@ struct CompletionHistoryList: View {
     @Environment(\.calendar) private var calendar
     @Environment(\.today) private var today
 
-    private var sortedCompletions: [Completion] {
-        completions.sorted { $0.date > $1.date }
-    }
-
     var body: some View {
+        let sortedCompletions = completions.sorted { $0.date > $1.date }
+        let lastID = sortedCompletions.last?.id
         VStack(alignment: .leading, spacing: 8) {
             Text("History")
                 .font(.headline)
@@ -52,10 +50,11 @@ struct CompletionHistoryList: View {
                             .fill(Color.kadoBackgroundSecondary)
                     )
             } else {
+                let dates = HistoryDates(calendar: calendar, today: today)
                 LazyVStack(spacing: 0) {
                     ForEach(sortedCompletions) { completion in
-                        row(for: completion)
-                        if completion.id != sortedCompletions.last?.id {
+                        row(for: completion, dates: dates)
+                        if completion.id != lastID {
                             Divider().padding(.leading, 16)
                         }
                     }
@@ -81,9 +80,9 @@ struct CompletionHistoryList: View {
     /// read-only row has no interaction at all — nothing to long-press
     /// into and nothing in the Actions rotor.
     @ViewBuilder
-    private func row(for completion: Completion) -> some View {
+    private func row(for completion: Completion, dates: HistoryDates) -> some View {
         if let onDelete {
-            rowContent(for: completion)
+            rowContent(for: completion, dates: dates)
                 .contextMenu {
                     Button(role: .destructive) {
                         onDelete(completion)
@@ -101,19 +100,19 @@ struct CompletionHistoryList: View {
                     onDelete(completion)
                 }
         } else {
-            rowContent(for: completion)
+            rowContent(for: completion, dates: dates)
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier(AccessibilityID.HabitDetail.historyRow(completion.id))
         }
     }
 
-    private func rowContent(for completion: Completion) -> some View {
+    private func rowContent(for completion: Completion, dates: HistoryDates) -> some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(relativeDate(for: completion.date))
+                Text(dates.relative(completion.date))
                     .font(.body)
                     .foregroundStyle(.primary)
-                Text(absoluteDate(for: completion.date))
+                Text(dates.absolute.string(from: completion.date))
                     .font(.caption)
                     .foregroundStyle(Color.kadoForegroundSecondary)
                 if let note = completion.note, !note.isEmpty {
@@ -137,34 +136,33 @@ struct CompletionHistoryList: View {
         .contentShape(Rectangle())
     }
 
-    /// Relative labels are anchored to the **logical** today, not
-    /// `isDateInToday` / `isDateInYesterday` — otherwise a completion
-    /// logged at 1am under a 4 AM rollover would read "Yesterday" on
-    /// the very screen that just recorded it as today.
-    private func relativeDate(for date: Date) -> String {
-        let day = calendar.startOfDay(for: date)
-        // `isDate(inSameDayAs:)` rather than `day == today`: exact
-        // equality assumes `today` is a true midnight, which is a
-        // stronger promise than this view needs to depend on.
-        if calendar.isDate(day, inSameDayAs: today) { return String(localized: "Today") }
-        let days = calendar.dateComponents([.day], from: day, to: calendar.startOfDay(for: today)).day ?? 0
-        if days == 1 { return String(localized: "Yesterday") }
-        if days > 0 && days < 7 {
-            return String(localized: "\(days) days ago")
-        }
-        let formatter = DateFormatter()
-        formatter.calendar = calendar
-        formatter.locale = calendar.locale ?? .current
-        formatter.dateStyle = .medium
-        return formatter.string(from: date)
-    }
+    private struct HistoryDates {
+        let calendar: Calendar
+        let logicalToday: Date
+        let medium: DateFormatter
+        let absolute: DateFormatter
 
-    private func absoluteDate(for date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.calendar = calendar
-        formatter.locale = calendar.locale ?? .current
-        formatter.dateFormat = "EEE MMM d"
-        return formatter.string(from: date)
+        init(calendar: Calendar, today: Date) {
+            self.calendar = calendar
+            logicalToday = calendar.startOfDay(for: today)
+            medium = DateFormatter()
+            medium.calendar = calendar
+            medium.locale = calendar.locale ?? .current
+            medium.dateStyle = .medium
+            absolute = DateFormatter()
+            absolute.calendar = calendar
+            absolute.locale = calendar.locale ?? .current
+            absolute.dateFormat = "EEE MMM d"
+        }
+
+        func relative(_ date: Date) -> String {
+            let day = calendar.startOfDay(for: date)
+            if calendar.isDate(day, inSameDayAs: logicalToday) { return String(localized: "Today") }
+            let days = calendar.dateComponents([.day], from: day, to: logicalToday).day ?? 0
+            if days == 1 { return String(localized: "Yesterday") }
+            if days > 0 && days < 7 { return String(localized: "\(days) days ago") }
+            return medium.string(from: date)
+        }
     }
 
     private func valueLabel(for completion: Completion) -> String {
