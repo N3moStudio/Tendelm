@@ -22,3 +22,75 @@ jobs:
           find evidence -type f
           find evidence -type f -iname 'unit.log' -exec grep -Ei -C 20 'failedLogRollsBackOnlyItsOwnChanges|A failed log rolls back|recorded an issue|error:|failed with' {} + || true
           find evidence -type f -iname '*summary*' -exec cat {} +
+  swiftdata-probe:
+    runs-on: macos-26-intel
+    steps:
+      - run: sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
+      - name: Observe rollback behavior
+        run: |
+          cat > "$RUNNER_TEMP/Probe.swift" <<'SWIFT'
+          import Foundation
+          import SwiftData
+          @Model final class Habit {
+            var name: String = "original"
+            @Relationship(deleteRule: .cascade, inverse: \Completion.habit)
+            var completions: [Completion]? = []
+          }
+          @Model final class Completion {
+            var value: Double = 2
+            var note: String? = "note"
+            var habit: Habit?
+            init(habit: Habit) { self.habit = habit }
+          }
+          @MainActor func probe(_ method: String, _ operation: String) throws {
+            let container = try ModelContainer(for: Habit.self, Completion.self,
+              configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+            let context = container.mainContext
+            context.autosaveEnabled = false
+            let habit = Habit()
+            let completion = Completion(habit: habit)
+            context.insert(habit)
+            context.insert(completion)
+            try context.save()
+            habit.name = "pending"
+            try context.save()
+            let original = habit.completions
+            let undo = UndoManager()
+            if method.hasPrefix("undo") {
+              undo.groupsByEvent = false
+              context.undoManager = undo
+              undo.beginUndoGrouping()
+            }
+            switch operation {
+            case "update": completion.value = 3; completion.note = nil
+            case "insert": context.insert(Completion(habit: habit))
+            case "delete": context.delete(completion)
+            default: fatalError()
+            }
+            if method == "process" || method.hasPrefix("undo") {
+              context.processPendingChanges()
+            }
+            if method.hasPrefix("undo") {
+              undo.endUndoGrouping()
+              print("UNDO canUndo=\(undo.canUndo)")
+              undo.undo()
+              if method == "undo-rollback" { context.rollback() }
+            } else if method == "restore" {
+              if operation == "update" { completion.value = 2; completion.note = "note" }
+              if operation == "insert" || operation == "delete" { habit.completions = original }
+              context.rollback()
+            } else if method == "transaction" {
+              do { try context.transaction { throw NSError(domain: "probe", code: 1) } } catch {}
+            } else {
+              context.rollback()
+            }
+            let store = ModelContext(container)
+            let saved = try store.fetch(FetchDescriptor<Completion>())
+            print("PROBE \(method) \(operation): live \(habit.completions?.map { "\($0.value):\($0.note ?? "-"):\($0.isDeleted)" } ?? []) dirty=\(context.hasChanges) name=\(habit.name) db=\(saved.map(\.value))")
+          }
+          for method in ["rollback", "process", "undo", "undo-rollback", "restore", "transaction"] {
+            for operation in ["update", "insert", "delete"] { try probe(method, operation) }
+          }
+          SWIFT
+          swift "$RUNNER_TEMP/Probe.swift"
+
