@@ -1,0 +1,53 @@
+name: Time Since Undo verification
+on:
+  push:
+    branches: [qa/tendelm-undo-verification]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  undo:
+    runs-on: macos-26-intel
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
+      - name: Obtain original result bundle
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: app-journey-results-personal-recovery
+          path: ${{ runner.temp }}/baseline
+          run-id: 46719985253
+          github-token: ${{ github.token }}
+      - name: Inspect original failures and activity
+        shell: bash
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/undo-evidence"
+          result="$RUNNER_TEMP/baseline/Tests.xcresult"
+          if [[ -d "$result" ]]; then
+            cp "$RUNNER_TEMP/baseline/xcodebuild.log" "$RUNNER_TEMP/undo-evidence/baseline-xcodebuild.log" || true
+            xcrun xcresulttool get test-results summary --path "$result" --format json > "$RUNNER_TEMP/undo-evidence/baseline-summary.json"
+            xcrun xcresulttool get test-results tests --path "$result" --format json > "$RUNNER_TEMP/undo-evidence/baseline-tests.json"
+            for test in testPreviousResetCancelSaveUndoAndRelaunch testRecentUndoAtLargeText testSwipeDeleteHistoryUndoAndRelaunch; do
+              id="PersonalEditionTests/$test()"
+              xcrun xcresulttool get test-results test-details --path "$result" --test-id "$id" --format json > "$RUNNER_TEMP/undo-evidence/baseline-$test-details.json" || true
+              xcrun xcresulttool get test-results activities --path "$result" --test-id "$id" --format json > "$RUNNER_TEMP/undo-evidence/baseline-$test-activities.json" || true
+              python3 -c 'import json,sys; a=json.load(open(sys.argv[1])); print(sys.argv[1], a.get("testName"), a.get("testResult"), a.get("testDetails"))' "$RUNNER_TEMP/undo-evidence/baseline-$test-details.json" || true
+            done
+          fi
+      - name: Build simulator products
+        run: python3 Scripts/simulator-regression.py prepare "$RUNNER_TEMP/DerivedData" "$RUNNER_TEMP/preparation"
+      - name: Exercise five Time Since recovery journeys on iPhone
+        run: |
+          tar -xzf "$RUNNER_TEMP/preparation/simulator-products.tar.gz" -C "$RUNNER_TEMP/preparation"
+          python3 Scripts/simulator-regression.py personal-recovery "$RUNNER_TEMP/preparation" "$RUNNER_TEMP/undo-evidence"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: time-since-undo-evidence
+          path: |
+            ${{ runner.temp }}/undo-evidence
+            ${{ runner.temp }}/preparation/*.log
+          retention-days: 7
