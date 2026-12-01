@@ -1,23 +1,19 @@
 import XCTest
 
-/// Import tests cross the real local Files provider. The fixture screen only exports the inputs.
+/// Import tests cross the real local Files provider via Tendelm's embedded system picker.
 final class NativeFilesImportUITests: TendelmUITestCase {
     private let pickerBar = "FullDocumentManagerViewControllerNavigationBar"
     private let browseBar = "DOC.browsingModeTabBar"
 
     @MainActor
     func testBackupFromFilesReviewsPersistsAndRejectsMalformedInput() {
-        let fixtures = launchFixtureExporter()
-        let backup = exportFixture("backup", in: fixtures)
-        let malformed = exportFixture("malformed", in: fixtures)
-        fixtures.terminate()
-
-        var app = launchApp()
+        let folder = fixtureFolder()
+        var app = launchApp(nativeFilesFixtureFolder: folder)
         openImportSettings(in: app)
         let choose = app.buttons["backup.importFile"]
         scrollTo(choose, in: app)
         let confirm = app.buttons["backup.review.confirm"]
-        importFixture(backup, with: choose, in: app, until: confirm)
+        importFixture(fixtureFilename("backup", in: folder), from: folder, with: choose, in: app, until: confirm)
         XCTAssertTrue(app.navigationBars["Review backup"].exists)
         capture(app, "files-backup-review")
         confirm.tap()
@@ -35,7 +31,7 @@ final class NativeFilesImportUITests: TendelmUITestCase {
         XCTAssertFalse(app.buttons["backup.review.confirm"].exists)
 
         let rejection = app.alerts["Not a Tendelm backup"]
-        importFixture(malformed, with: reopenedChoose, in: app, until: rejection)
+        importFixture(fixtureFilename("malformed", in: folder), from: folder, with: reopenedChoose, in: app, until: rejection)
         capture(app, "files-backup-malformed")
         dismissAlert("Not a Tendelm backup", in: app)
         XCTAssertFalse(app.buttons["backup.review.confirm"].exists)
@@ -46,25 +42,21 @@ final class NativeFilesImportUITests: TendelmUITestCase {
 
     @MainActor
     func testHistoryFromFilesCancelsReopensRejectsOversizeAndPersists() {
-        let fixtures = launchFixtureExporter()
-        let history = exportFixture("history", in: fixtures)
-        let oversized = exportFixture("oversized", in: fixtures)
-        fixtures.terminate()
-
-        var app = launchApp()
+        let folder = fixtureFolder()
+        var app = launchApp(nativeFilesFixtureFolder: folder)
         openHistory(in: app)
         let choose = app.buttons["externalImport.choose"]
         cancelPicker(openedWith: choose, in: app)
 
         let rejection = app.alerts["Couldn't import"]
-        importFixture(oversized, with: choose, in: app, until: rejection)
+        importFixture(fixtureFilename("oversized", in: folder), from: folder, with: choose, in: app, until: rejection)
         XCTAssertTrue(rejection.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "up to 8 MB")).firstMatch.exists)
         capture(app, "files-history-oversized")
         dismissAlert("Couldn't import", in: app)
         XCTAssertFalse(app.buttons["externalImport.confirm"].exists)
 
         let preview = historyPreview(in: app)
-        importFixture(history, with: choose, in: app, until: preview)
+        importFixture(fixtureFilename("history", in: folder), from: folder, with: choose, in: app, until: preview)
         let confirm = app.buttons["externalImport.confirm"]
         scrollTo(confirm, in: app)
         capture(app, "files-history-review")
@@ -74,51 +66,18 @@ final class NativeFilesImportUITests: TendelmUITestCase {
         app.terminate()
         app = launchApp(resetState: false)
         openHistory(in: app)
-        importFixture(history, with: app.buttons["externalImport.choose"], in: app, until: historyPreview(in: app))
+        importFixture(fixtureFilename("history", in: folder), from: folder, with: app.buttons["externalImport.choose"], in: app, until: historyPreview(in: app))
         let alreadyImported = app.staticTexts["This history is already in Tendelm."]
         scrollTo(alreadyImported, in: app)
         XCTAssertFalse(app.buttons["externalImport.confirm"].exists)
     }
 
-    @MainActor
-    private func launchFixtureExporter() -> XCUIApplication {
-        let app = XCUIApplication()
-        app.launchArguments = [
-            "-uiTestRun", "-uiTestExportFilesFixtures",
-            "-AppleLanguages", "(en)", "-AppleLocale", "en_US"
-        ]
-        app.launch()
-
-        let files = XCUIApplication(bundleIdentifier: "com.apple.DocumentsApp")
-        files.activate()
-        let browse = files.tabBars[browseBar].buttons["Browse"]
-        XCTAssertTrue(browse.waitForExistence(timeout: 60), "Files did not finish launching")
-        browse.tap()
-        browse.tap()
-        let local = localStorageName(in: files)
-        openLocalLocation(named: local, in: files)
-        XCTAssertTrue(localStorageTitle(named: local, in: files.navigationBars.firstMatch).waitForExistence(timeout: 30))
-        app.activate()
-        XCTAssertTrue(app.buttons["nativeFiles.export.backup"].waitForExistence(timeout: 20))
-        return app
+    private func fixtureFolder() -> String {
+        "QA-Files-\(UUID().uuidString.prefix(8))"
     }
 
-    @MainActor
-    private func exportFixture(_ name: String, in app: XCUIApplication) -> String {
-        app.buttons["nativeFiles.export.\(name)"].tap()
-        openLocalStorage(in: app)
-
-        let navigation = app.navigationBars[pickerBar]
-        let save = navigation.buttons.matching(NSPredicate(format: "label IN %@", ["Export", "Save", "Copy"])).firstMatch
-        XCTAssertTrue(save.waitForExistence(timeout: 10), app.debugDescription)
-        save.tap()
-
-        let status = app.staticTexts["nativeFiles.exported"]
-        XCTAssertTrue(status.waitForExistence(timeout: 30), app.debugDescription)
-        let filename = status.label
-        XCTAssertTrue(filename.hasPrefix("QA-\(name)-"))
-        XCTAssertTrue((filename as NSString).pathExtension.isEmpty, "Expected a format without a recognized extension")
-        return filename
+    private func fixtureFilename(_ name: String, in folder: String) -> String {
+        "QA-\(name)-\(folder.suffix(8))"
     }
 
     @MainActor
@@ -148,18 +107,20 @@ final class NativeFilesImportUITests: TendelmUITestCase {
     }
 
     @MainActor
-    private func importFixture(_ filename: String, with choose: XCUIElement, in app: XCUIApplication, until result: XCUIElement) {
+    private func importFixture(_ filename: String, from folder: String, with choose: XCUIElement,
+                               in app: XCUIApplication, until result: XCUIElement) {
         XCTAssertTrue(choose.isHittable)
         choose.tap()
-        openLocalStorage(in: app)
-        let stem = (filename as NSString).deletingPathExtension
-        let file = app.cells.matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@ OR label == %@ OR label BEGINSWITH %@",
-            filename, "\(filename),", stem, "\(stem),")).firstMatch
-        if !file.waitForExistence(timeout: 5) || !file.isHittable {
+        let navigation = app.navigationBars[pickerBar]
+        XCTAssertTrue(navigation.waitForExistence(timeout: 25), "Native Files did not finish presenting. \(app.debugDescription)")
+        let file = filesCell(filename, in: app)
+        if !file.exists {
+            openFixtureFolder(folder, in: app)
+        }
+        if !file.waitForExistence(timeout: 10) || !file.isHittable {
             scrollTo(file, in: app)
         }
         XCTAssertTrue(file.isEnabled, "\(filename) is disabled in Files")
-
         let thumbnail = file.images.firstMatch
         if thumbnail.exists && thumbnail.isHittable {
             thumbnail.tap()
@@ -178,48 +139,57 @@ final class NativeFilesImportUITests: TendelmUITestCase {
     }
 
     @MainActor
+    private func filesCell(_ name: String, in app: XCUIApplication) -> XCUIElement {
+        app.cells.matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", name, "\(name),")).firstMatch
+    }
+
+    @MainActor
+    private func openFixtureFolder(_ folder: String, in app: XCUIApplication) {
+        let directory = filesCell(folder, in: app)
+        if !directory.isHittable {
+            let tendelm = filesCell("Tendelm", in: app)
+            if !tendelm.isHittable { openLocalStorage(in: app) }
+            XCTAssertTrue(tendelm.waitForExistence(timeout: 15), "Files cannot see Tendelm's simulator Documents folder. \(app.debugDescription)")
+            tendelm.tap()
+        }
+        XCTAssertTrue(directory.waitForExistence(timeout: 15), app.debugDescription)
+        directory.tap()
+    }
+
+    @MainActor
     private func openLocalStorage(in app: XCUIApplication) {
         let navigation = app.navigationBars[pickerBar]
-        XCTAssertTrue(navigation.waitForExistence(timeout: 25), "Native Files did not finish presenting")
-        let name = localStorageName(in: app)
-        let title = localStorageTitle(named: name, in: navigation)
-        if title.waitForExistence(timeout: 3) { return }
-
-        let back = navigation.buttons["BackButton"].firstMatch
-        if back.exists && back.isHittable && back.label == name {
-            back.tap()
-            if title.waitForExistence(timeout: 3) { return }
-        }
-
-        let browse = app.tabBars[browseBar].buttons["Browse"]
-        if browse.exists && browse.isHittable {
-            browse.tap()
-            browse.tap()
-        } else if back.exists && back.isHittable {
-            back.tap()
-        }
-        openLocalLocation(named: name, in: app)
-        XCTAssertTrue(title.waitForExistence(timeout: 20), "Files did not open \(name)")
-    }
-
-    @MainActor
-    private func localStorageName(in app: XCUIApplication) -> String {
-        app.frame.width > 600 ? "On My iPad" : "On My iPhone"
-    }
-
-    @MainActor
-    private func localStorageTitle(named name: String, in navigation: XCUIElement) -> XCUIElement {
-        navigation.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier != 'BackButton' AND (label == %@ OR label BEGINSWITH %@)", name, "\(name),"))
-            .firstMatch
-    }
-
-    @MainActor
-    private func openLocalLocation(named name: String, in app: XCUIApplication) {
+        let name = app.frame.width > 600 ? "On My iPad" : "On My iPhone"
+        let title = navigation.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier != 'BackButton' AND (label == %@ OR label BEGINSWITH %@)", name, "\(name),"
+        )).firstMatch
         let location = app.staticTexts[name].firstMatch
-        XCTAssertTrue(location.waitForExistence(timeout: 25), app.debugDescription)
-        let row = app.cells.containing(.staticText, identifier: name).firstMatch
-        if row.exists && row.isHittable { row.tap() } else { location.tap() }
+        let browseTab = app.tabBars[browseBar].buttons["Browse"]
+        let locationRow = app.cells.containing(.staticText, identifier: name).firstMatch
+
+        for attempt in 0..<5 {
+            if title.exists { return }
+            if locationRow.isHittable {
+                locationRow.tap()
+                return
+            }
+            if location.isHittable {
+                location.tap()
+                return
+            }
+            if attempt == 0 && browseTab.isHittable {
+                browseTab.tap()
+                browseTab.tap()
+            } else if navigation.buttons["BackButton"].firstMatch.isHittable {
+                navigation.buttons["BackButton"].firstMatch.tap()
+            } else {
+                let sidebar = app.buttons.matching(NSPredicate(
+                    format: "label IN %@", ["Show Sidebar", "Browse"]
+                )).firstMatch
+                if sidebar.isHittable { sidebar.tap() }
+            }
+        }
+        XCTFail("Files did not reach \(name). \(app.debugDescription)")
     }
 
     @MainActor

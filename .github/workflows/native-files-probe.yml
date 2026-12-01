@@ -1,0 +1,56 @@
+name: Native Files picker probe
+on:
+  push:
+    branches: [qa/native-files-probe-16]
+
+permissions:
+  contents: read
+
+jobs:
+  native-files:
+    name: Native Files (${{ matrix.family }})
+    runs-on: macos-26-intel
+    timeout-minutes: 48
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [iphone, ipad]
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
+      - name: Run native Files journeys
+        env:
+          FAMILY: ${{ matrix.family }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/native-files-evidence"
+          mkdir -p "$evidence"
+          xcodebuild -version | tee "$evidence/xcode.txt"
+          git rev-parse HEAD | tee "$evidence/commit.txt"
+          xcrun simctl list devices available -j > "$evidence/devices.json"
+          model=$(python3 -c 'import json,sys; inventory=json.load(open(sys.argv[1])); items=[d["name"] for r, ds in inventory["devices"].items() if ".iOS-" in r for d in ds if d["name"].lower().startswith(sys.argv[2])]; print(next((n for n in items if "iPhone 17 Pro"==n or "Air 13-inch (M4)" in n), items[0]))' "$evidence/devices.json" "$FAMILY")
+          make sim "SIMULATOR=$model" | tee "$evidence/create-simulator.log"
+          xcodebuild -project Tendelm.xcodeproj -scheme Tendelm -configuration Debug \
+            -destination "platform=iOS Simulator,name=Tendelm Tendelm" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" -resultBundlePath "$evidence/UI.xcresult" \
+            -only-testing:TendelmUITests/NativeFilesImportUITests -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 600 \
+            CODE_SIGNING_ALLOWED=NO test | tee "$evidence/test.log"
+      - name: Summarize exact results
+        if: always()
+        shell: bash
+        run: |
+          evidence="$RUNNER_TEMP/native-files-evidence"
+          if [[ -d "$evidence/UI.xcresult" ]]; then
+            xcrun xcresulttool get test-results summary --path "$evidence/UI.xcresult" --format json | tee "$evidence/UI-summary.json"
+          fi
+          if [[ -f "$RUNNER_TEMP/DerivedData/Build/Products/Debug-iphonesimulator/Tendelm.app/Info.plist" ]]; then
+            plutil -p "$RUNNER_TEMP/DerivedData/Build/Products/Debug-iphonesimulator/Tendelm.app/Info.plist" > "$evidence/test-app-plist.txt"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-files-${{ matrix.family }}-evidence
+          path: ${{ runner.temp }}/native-files-evidence
+          retention-days: 7

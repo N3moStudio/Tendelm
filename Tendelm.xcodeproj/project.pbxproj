@@ -558,6 +558,7 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Tendelm/Info.plist;
+				"INFOPLIST_FILE[sdk=iphonesimulator*]" = Tendelm.xcodeproj/NativeFilesSimulator-Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Tendelm";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;

@@ -76,10 +76,14 @@ class TendelmUITestCase: XCTestCase {
         seedRecentlyDeleted: Bool = false,
         contentSize: String? = nil,
         scheduledStartOffset: TimeInterval? = nil,
-        clipboardText: String? = nil
+        clipboardText: String? = nil,
+        nativeFilesFixtureFolder: String? = nil
     ) -> XCUIApplication {
         let app = XCUIApplication()
         if let clipboardText { app.launchEnvironment["TENDELM_UI_TEST_CLIPBOARD"] = clipboardText }
+        if let nativeFilesFixtureFolder {
+            app.launchEnvironment["TENDELM_UI_TEST_FILES_FOLDER"] = nativeFilesFixtureFolder
+        }
         app.launchArguments = ["-uiTestRun"]
         if let scheduledStartOffset { app.launchArguments += ["-uiTestScheduledStartOffset", String(scheduledStartOffset)] }
         if seedTimeSince { app.launchArguments.append("-uiTestSeedTimeSince") }

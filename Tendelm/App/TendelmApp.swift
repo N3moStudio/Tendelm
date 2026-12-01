@@ -60,10 +60,7 @@ struct TendelmApp: App {
     @ViewBuilder
     private var rootView: some View {
         #if DEBUG
-        if UITestSupport.isRunningUITests,
-           ProcessInfo.processInfo.arguments.contains("-uiTestExportFilesFixtures") {
-            NativeFilesFixtureView()
-        } else if UITestSupport.showsWidgetGallery {
+        if UITestSupport.showsWidgetGallery {
             WidgetGalleryView()
         } else {
             ContentView()
@@ -127,6 +124,9 @@ struct TendelmApp: App {
         // Before anything opens a `ModelContainer`: a run that asked for
         // a clean slate needs the store files gone first.
         UITestSupport.applyLaunchArguments()
+        #if targetEnvironment(simulator)
+        NativeFilesFixtures.stageIfRequested()
+        #endif
         #endif
         DevModeDefaults.migrateFromStandardIfNeeded()
         TendelmFont.register()
