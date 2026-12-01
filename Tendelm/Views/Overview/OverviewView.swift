@@ -42,6 +42,8 @@ struct OverviewView: View {
     @State private var selection: CellSelection?
     @State private var showingNewHabit = false
     @State private var deletionError: String?
+    @State private var noteSaveFailed = false
+    @State private var retainedDayNotes: [DayEditPopover.DraftKey: String] = [:]
     /// The latest popover step, for the haptic — recorded at the
     /// mutation site, as on the detail screen.
     @State private var quickLog: QuickLogEvent?
@@ -71,6 +73,11 @@ struct OverviewView: View {
                 .alert("Couldn't delete habit", isPresented: Binding(get: { deletionError != nil }, set: { if !$0 { deletionError = nil } })) {
                     Button("OK", role: .cancel) {}
                 } message: { Text(deletionError ?? "") }
+                .alert("Couldn't update habit", isPresented: $noteSaveFailed) {
+                    Button("OK", role: .cancel) {}
+                } message: {
+                    Text("Your change wasn’t saved. Try again.")
+                }
                 .sheet(isPresented: $showingNewHabit) {
                     NewHabitFormView(model: NewHabitFormModel())
                 }
@@ -340,18 +347,24 @@ struct OverviewView: View {
         case .future, .beforeStart, .scored:
             notScheduled = false
         }
+        let key = DayEditPopover.DraftKey(habitID: habit.id, day: calendar.startOfDay(for: day))
         return DayEditPopover(
             habit: habit,
             date: day,
             currentValue: completion?.value ?? 0,
             currentNote: completion?.note,
-            onToggle: { toggle(habit, on: day) },
-            onSetCounter: { value in setCounter(value, for: habit, on: day) },
-            onSetTimerSeconds: { seconds in setTimerSeconds(seconds, for: habit, on: day) },
-            onClear: { clear(habit, on: day) },
-            onNoteChanged: { note in setNote(note, for: habit, on: day) },
+            onToggle: { try toggle(habit, on: day) },
+            onSetCounter: { value in try setCounter(value, for: habit, on: day) },
+            onSetTimerSeconds: { seconds in try setTimerSeconds(seconds, for: habit, on: day) },
+            onClear: { try clear(habit, on: day) },
+            onNoteChanged: { note in try setNote(note, for: habit, on: day) },
             notScheduled: notScheduled,
-            backdatesStart: backdatesStart
+            backdatesStart: backdatesStart,
+            retainedNoteDraft: Binding(
+                get: { retainedDayNotes[key] },
+                set: { retainedDayNotes[key] = $0 }
+            ),
+            onNoteSaveFailureOnDismiss: { noteSaveFailed = true }
         )
         .presentationCompactAdaptation(.popover)
     }
@@ -374,33 +387,33 @@ struct OverviewView: View {
         quickLog = event
     }
 
-    private func toggle(_ habit: Habit, on day: Date) {
-        guard let record = record(for: habit) else { return }
-        let change = dayEditor.toggle(for: record, on: day, in: modelContext)
+    private func toggle(_ habit: Habit, on day: Date) throws {
+        guard let record = record(for: habit) else { throw DayCompletionEditor.EditError.habitUnavailable }
+        let change = try dayEditor.toggle(for: record, on: day, in: modelContext)
         recordQuickLog(change, type: habit.type)
     }
 
-    private func setCounter(_ value: Double, for habit: Habit, on day: Date) {
-        guard let record = record(for: habit) else { return }
-        let change = dayEditor.setCounter(value, for: record, on: day, in: modelContext)
+    private func setCounter(_ value: Double, for habit: Habit, on day: Date) throws {
+        guard let record = record(for: habit) else { throw DayCompletionEditor.EditError.habitUnavailable }
+        let change = try dayEditor.setCounter(value, for: record, on: day, in: modelContext)
         recordQuickLog(change, type: habit.type)
     }
 
-    private func setTimerSeconds(_ seconds: TimeInterval, for habit: Habit, on day: Date) {
-        guard let record = record(for: habit) else { return }
-        let change = dayEditor.setTimerSeconds(seconds, for: record, on: day, in: modelContext)
+    private func setTimerSeconds(_ seconds: TimeInterval, for habit: Habit, on day: Date) throws {
+        guard let record = record(for: habit) else { throw DayCompletionEditor.EditError.habitUnavailable }
+        let change = try dayEditor.setTimerSeconds(seconds, for: record, on: day, in: modelContext)
         recordQuickLog(change, type: habit.type)
     }
 
-    private func clear(_ habit: Habit, on day: Date) {
-        guard let record = record(for: habit) else { return }
-        let change = dayEditor.clear(for: record, on: day, in: modelContext)
+    private func clear(_ habit: Habit, on day: Date) throws {
+        guard let record = record(for: habit) else { throw DayCompletionEditor.EditError.habitUnavailable }
+        let change = try dayEditor.clear(for: record, on: day, in: modelContext)
         recordQuickLog(change, type: habit.type)
     }
 
-    private func setNote(_ note: String?, for habit: Habit, on day: Date) {
-        guard let record = record(for: habit) else { return }
-        dayEditor.setNote(note, for: record, on: day, in: modelContext)
+    private func setNote(_ note: String?, for habit: Habit, on day: Date) throws {
+        guard let record = record(for: habit) else { throw DayCompletionEditor.EditError.habitUnavailable }
+        try dayEditor.setNote(note, for: record, on: day, in: modelContext)
     }
 
     private func dayRange(endingAt today: Date) -> [Date] {

@@ -32,7 +32,7 @@ struct CompletionLoggerTests {
         let logger = CompletionLogger(calendar: TestCalendar.utc)
         var didCheckpoint = false
         #expect(throws: SaveFailure.self) {
-            try CompletionLogger.saveChanges(in: context, saveContext: { context in
+            try logger.saveChanges(for: habit, on: day, in: context, saveContext: { context in
                 if didCheckpoint { throw SaveFailure() }
                 try context.save()
                 didCheckpoint = true
@@ -45,6 +45,9 @@ struct CompletionLoggerTests {
         #expect(habit.name == "Drink water")
         #expect(logger.value(for: habit, on: day) == 2)
         #expect(!context.hasChanges)
+        let reader = ModelContext(container)
+        #expect(try reader.fetch(FetchDescriptor<HabitRecord>()).first?.name == "Drink water")
+        #expect(try reader.fetch(FetchDescriptor<CompletionRecord>()).first?.value == 2)
     }
 
     @Test("A failed checkpoint keeps prior pending edits and skips logging")
@@ -58,7 +61,7 @@ struct CompletionLoggerTests {
         let day = TestCalendar.day(0)
         let logger = CompletionLogger(calendar: TestCalendar.utc)
         #expect(throws: SaveFailure.self) {
-            try CompletionLogger.saveChanges(in: context, saveContext: { _ in throw SaveFailure() }) {
+            try logger.saveChanges(for: habit, on: day, in: context, saveContext: { _ in throw SaveFailure() }) {
                 logger.incrementCounter(for: habit, on: day, in: context)
             }
         }
@@ -66,6 +69,62 @@ struct CompletionLoggerTests {
         #expect(context.hasChanges)
         #expect(habit.name == "Drink water")
         #expect(logger.value(for: habit, on: day) == 0)
+    }
+
+    @Test("A failed note insert removes the live draft record and allows a retry")
+    func failedNoteInsertLeavesNoLiveOrStoredRecord() throws {
+        let context = container.mainContext
+        let habit = HabitRecord(name: "Water")
+        let day = TestCalendar.day(0)
+        let logger = CompletionLogger(calendar: TestCalendar.utc)
+        context.insert(habit)
+        try context.save()
+
+        #expect(throws: SaveFailure.self) {
+            try logger.saveChanges(for: habit, on: day, in: context, saveContext: { _ in throw SaveFailure() }) {
+                logger.setNote(for: habit, on: day, to: "Try again", in: context)
+            }
+        }
+
+        #expect(habit.completions?.isEmpty ?? true)
+        #expect(!context.hasChanges)
+        let reader = ModelContext(container)
+        #expect(try reader.fetchCount(FetchDescriptor<CompletionRecord>()) == 0)
+
+        try logger.saveChanges(for: habit, on: day, in: context) {
+            logger.setNote(for: habit, on: day, to: "Try again", in: context)
+        }
+        #expect(habit.completions?.first?.note == "Try again")
+        #expect(try reader.fetchCount(FetchDescriptor<CompletionRecord>()) == 1)
+    }
+
+    @Test("A failed clear keeps the original completion available to retry")
+    func failedClearKeepsOriginalRecord() throws {
+        let context = container.mainContext
+        let habit = HabitRecord(name: "Water")
+        let day = TestCalendar.day(0)
+        let logger = CompletionLogger(calendar: TestCalendar.utc)
+        let completion = CompletionRecord(date: day, value: 2, habit: habit)
+        context.insert(habit)
+        context.insert(completion)
+        try context.save()
+
+        #expect(throws: SaveFailure.self) {
+            try logger.saveChanges(for: habit, on: day, in: context, saveContext: { _ in throw SaveFailure() }) {
+                logger.clear(for: habit, on: day, in: context)
+            }
+        }
+
+        #expect(habit.completions?.first === completion)
+        #expect(completion.habit === habit)
+        #expect(!completion.isDeleted)
+        #expect(!context.hasChanges)
+
+        try logger.saveChanges(for: habit, on: day, in: context) {
+            logger.clear(for: habit, on: day, in: context)
+        }
+        let reader = ModelContext(container)
+        #expect(try reader.fetchCount(FetchDescriptor<CompletionRecord>()) == 0)
     }
 
     @Test("incrementCounter creates a completion with value 1 when none exists today")

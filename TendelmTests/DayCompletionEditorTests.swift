@@ -41,7 +41,7 @@ struct DayCompletionEditorTests {
         let habit = HabitRecord(type: .binary)
         try insert(habit)
 
-        let change = editor.toggle(for: habit, on: day, in: context)
+        let change = try editor.toggle(for: habit, on: day, in: context)
 
         #expect(change == DayCompletionEditor.Change(before: 0.0, after: 1.0))
         #expect(completion(of: habit)?.value == 1.0)
@@ -52,7 +52,7 @@ struct DayCompletionEditorTests {
         let habit = HabitRecord(type: .binary)
         try insert(habit, completion: CompletionRecord(date: day, value: 1, habit: habit))
 
-        let change = editor.toggle(for: habit, on: day, in: context)
+        let change = try editor.toggle(for: habit, on: day, in: context)
 
         #expect(change == DayCompletionEditor.Change(before: 1.0, after: 0.0))
         #expect(habit.completions?.isEmpty ?? true)
@@ -63,7 +63,7 @@ struct DayCompletionEditorTests {
         let habit = HabitRecord(type: .binary)
         try insert(habit, completion: CompletionRecord(date: day, value: 0, note: "Sick", habit: habit))
 
-        let change = editor.toggle(for: habit, on: day, in: context)
+        let change = try editor.toggle(for: habit, on: day, in: context)
 
         #expect(change == DayCompletionEditor.Change(before: 0.0, after: 1.0))
         #expect(completion(of: habit)?.value == 1.0)
@@ -75,7 +75,7 @@ struct DayCompletionEditorTests {
         let habit = HabitRecord(type: .negative)
         try insert(habit, completion: CompletionRecord(date: day, value: 1, note: "Slipped", habit: habit))
 
-        let change = editor.toggle(for: habit, on: day, in: context)
+        let change = try editor.toggle(for: habit, on: day, in: context)
 
         #expect(change == DayCompletionEditor.Change(before: 1.0, after: 0.0))
         #expect(habit.completions?.count == 1)
@@ -90,7 +90,7 @@ struct DayCompletionEditorTests {
         let habit = HabitRecord(type: .counter(target: 8))
         try insert(habit)
 
-        let change = editor.setCounter(3, for: habit, on: day, in: context)
+        let change = try editor.setCounter(3, for: habit, on: day, in: context)
 
         #expect(change == DayCompletionEditor.Change(before: 0.0, after: 3.0))
         #expect(completion(of: habit)?.value == 3.0)
@@ -101,7 +101,7 @@ struct DayCompletionEditorTests {
         let habit = HabitRecord(type: .counter(target: 8))
         try insert(habit, completion: CompletionRecord(date: day, value: 3, habit: habit))
 
-        let change = editor.setCounter(0, for: habit, on: day, in: context)
+        let change = try editor.setCounter(0, for: habit, on: day, in: context)
 
         #expect(change == DayCompletionEditor.Change(before: 3.0, after: 0.0))
         #expect(habit.completions?.isEmpty ?? true)
@@ -112,7 +112,7 @@ struct DayCompletionEditorTests {
         let habit = HabitRecord(type: .counter(target: 8))
         try insert(habit, completion: CompletionRecord(date: day, value: 3, note: "Only three", habit: habit))
 
-        editor.setCounter(0, for: habit, on: day, in: context)
+        try editor.setCounter(0, for: habit, on: day, in: context)
 
         #expect(habit.completions?.count == 1)
         #expect(completion(of: habit)?.value == 0.0)
@@ -124,7 +124,7 @@ struct DayCompletionEditorTests {
         let habit = HabitRecord(type: .counter(target: 8))
         try insert(habit, completion: CompletionRecord(date: day, value: 1, habit: habit))
 
-        let change = editor.setCounter(-1, for: habit, on: day, in: context)
+        let change = try editor.setCounter(-1, for: habit, on: day, in: context)
 
         #expect(change == DayCompletionEditor.Change(before: 1.0, after: 0.0))
         #expect(habit.completions?.isEmpty ?? true)
@@ -137,7 +137,7 @@ struct DayCompletionEditorTests {
         let habit = HabitRecord(type: .timer(targetSeconds: 1800))
         try insert(habit)
 
-        let change = editor.setTimerSeconds(600, for: habit, on: day, in: context)
+        let change = try editor.setTimerSeconds(600, for: habit, on: day, in: context)
 
         #expect(change == DayCompletionEditor.Change(before: 0.0, after: 600.0))
         #expect(completion(of: habit)?.value == 600.0)
@@ -148,7 +148,7 @@ struct DayCompletionEditorTests {
         let habit = HabitRecord(type: .timer(targetSeconds: 1800))
         try insert(habit)
 
-        let change = editor.setTimerSeconds(0, for: habit, on: day, in: context)
+        let change = try editor.setTimerSeconds(0, for: habit, on: day, in: context)
 
         #expect(change == DayCompletionEditor.Change(before: 0.0, after: 0.0))
         #expect(habit.completions?.isEmpty ?? true)
@@ -161,8 +161,8 @@ struct DayCompletionEditorTests {
         let noted = HabitRecord(type: .timer(targetSeconds: 1800))
         try insert(noted, completion: CompletionRecord(date: day, value: 900, note: "Short one", habit: noted))
 
-        let plainChange = editor.setTimerSeconds(0, for: plain, on: day, in: context)
-        let notedChange = editor.setTimerSeconds(0, for: noted, on: day, in: context)
+        let plainChange = try editor.setTimerSeconds(0, for: plain, on: day, in: context)
+        let notedChange = try editor.setTimerSeconds(0, for: noted, on: day, in: context)
 
         #expect(plainChange == DayCompletionEditor.Change(before: 900.0, after: 0.0))
         #expect(plain.completions?.isEmpty ?? true)
@@ -178,7 +178,7 @@ struct DayCompletionEditorTests {
         let habit = HabitRecord(type: .counter(target: 8))
         try insert(habit, completion: CompletionRecord(date: day, value: 5, habit: habit))
 
-        let change = editor.clear(for: habit, on: day, in: context)
+        let change = try editor.clear(for: habit, on: day, in: context)
 
         #expect(change == DayCompletionEditor.Change(before: 5.0, after: 0.0))
         #expect(habit.completions?.isEmpty ?? true)
@@ -189,7 +189,7 @@ struct DayCompletionEditorTests {
         let habit = HabitRecord(type: .counter(target: 8))
         try insert(habit, completion: CompletionRecord(date: day, value: 5, note: "Keep", habit: habit))
 
-        editor.clear(for: habit, on: day, in: context)
+        try editor.clear(for: habit, on: day, in: context)
 
         #expect(habit.completions?.count == 1)
         #expect(completion(of: habit)?.value == 0.0)
@@ -201,7 +201,7 @@ struct DayCompletionEditorTests {
         let habit = HabitRecord(type: .binary)
         try insert(habit)
 
-        let change = editor.clear(for: habit, on: day, in: context)
+        let change = try editor.clear(for: habit, on: day, in: context)
 
         #expect(change == DayCompletionEditor.Change(before: 0.0, after: 0.0))
         #expect(habit.completions?.isEmpty ?? true)
@@ -214,7 +214,7 @@ struct DayCompletionEditorTests {
         let habit = HabitRecord(type: .binary)
         try insert(habit)
 
-        editor.setNote("Travelling", for: habit, on: day, in: context)
+        try editor.setNote("Travelling", for: habit, on: day, in: context)
 
         #expect(completion(of: habit)?.value == 0.0)
         #expect(completion(of: habit)?.note == "Travelling")
@@ -225,7 +225,7 @@ struct DayCompletionEditorTests {
         let habit = HabitRecord(type: .binary)
         try insert(habit, completion: CompletionRecord(date: day, value: 0, note: "Travelling", habit: habit))
 
-        editor.setNote(nil, for: habit, on: day, in: context)
+        try editor.setNote(nil, for: habit, on: day, in: context)
 
         #expect(habit.completions?.isEmpty ?? true)
     }
@@ -235,7 +235,7 @@ struct DayCompletionEditorTests {
         let habit = HabitRecord(type: .counter(target: 8))
         try insert(habit, completion: CompletionRecord(date: day, value: 4, habit: habit))
 
-        editor.setNote("Half", for: habit, on: day, in: context)
+        try editor.setNote("Half", for: habit, on: day, in: context)
 
         #expect(completion(of: habit)?.value == 4.0)
         #expect(completion(of: habit)?.note == "Half")
@@ -248,19 +248,19 @@ struct DayCompletionEditorTests {
         let habit = HabitRecord(type: .counter(target: 8))
         try insert(habit)
 
-        editor.setCounter(2, for: habit, on: day, in: context)
+        try editor.setCounter(2, for: habit, on: day, in: context)
         #expect(context.hasChanges == false)
 
-        editor.setNote("Two", for: habit, on: day, in: context)
+        try editor.setNote("Two", for: habit, on: day, in: context)
         #expect(context.hasChanges == false)
 
-        editor.toggle(for: habit, on: day, in: context)
+        try editor.toggle(for: habit, on: day, in: context)
         #expect(context.hasChanges == false)
 
-        editor.setTimerSeconds(30, for: habit, on: day, in: context)
+        try editor.setTimerSeconds(30, for: habit, on: day, in: context)
         #expect(context.hasChanges == false)
 
-        editor.clear(for: habit, on: day, in: context)
+        try editor.clear(for: habit, on: day, in: context)
         #expect(context.hasChanges == false)
     }
 
@@ -274,8 +274,8 @@ struct DayCompletionEditorTests {
         context.insert(after)
         try context.save()
 
-        editor.setCounter(7, for: habit, on: day, in: context)
-        editor.clear(for: habit, on: day, in: context)
+        try editor.setCounter(7, for: habit, on: day, in: context)
+        try editor.clear(for: habit, on: day, in: context)
 
         let values = Dictionary(
             uniqueKeysWithValues: (habit.completions ?? []).map {

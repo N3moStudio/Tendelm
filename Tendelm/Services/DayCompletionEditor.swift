@@ -32,57 +32,61 @@ struct DayCompletionEditor {
 
     private var logger: CompletionLogger { CompletionLogger(calendar: calendar) }
 
+    enum EditError: Error {
+        case habitUnavailable
+    }
+
     /// Binary / negative: flips the day between done and not done.
     @discardableResult
-    func toggle(for habit: HabitRecord, on day: Date, in context: ModelContext) -> Change {
-        let before = logger.value(for: habit, on: day)
-        let result = CompletionToggler(calendar: calendar).toggleToday(for: habit, on: day, in: context)
-        commit(in: context)
-        return Change(before: before, after: result == .completed ? 1 : 0)
+    func toggle(for habit: HabitRecord, on day: Date, in context: ModelContext) throws -> Change {
+        try change(for: habit, on: day, in: context) {
+            let result = CompletionToggler(calendar: calendar).toggleToday(for: habit, on: day, in: context)
+            return result == .completed ? 1 : 0
+        }
     }
 
-    /// Counter: sets the day's count. Non-positive values clear the
-    /// day, so `after` is clamped to 0 rather than echoing the input.
+    /// Counter: sets the day's count. A non-positive value clears the day.
     @discardableResult
-    func setCounter(_ value: Double, for habit: HabitRecord, on day: Date, in context: ModelContext) -> Change {
-        let before = logger.value(for: habit, on: day)
-        logger.setCounter(for: habit, on: day, to: value, in: context)
-        commit(in: context)
-        return Change(before: before, after: max(0, value))
+    func setCounter(_ value: Double, for habit: HabitRecord, on day: Date, in context: ModelContext) throws -> Change {
+        try change(for: habit, on: day, in: context) {
+            logger.setCounter(for: habit, on: day, to: value, in: context)
+            return max(0, value)
+        }
     }
 
-    /// Timer: sets the day's duration. `logTimerSession` would record
-    /// a zero-value session for 0 seconds; a duration stepped down to
-    /// nothing routes through `clear` instead so the day returns to
-    /// missed.
+    /// Timer: a duration stepped down to zero clears the day.
     @discardableResult
-    func setTimerSeconds(_ seconds: TimeInterval, for habit: HabitRecord, on day: Date, in context: ModelContext) -> Change {
-        guard seconds > 0 else { return clear(for: habit, on: day, in: context) }
-        let before = logger.value(for: habit, on: day)
-        logger.logTimerSession(for: habit, seconds: seconds, on: day, in: context)
-        commit(in: context)
-        return Change(before: before, after: seconds)
+    func setTimerSeconds(
+        _ seconds: TimeInterval, for habit: HabitRecord, on day: Date, in context: ModelContext
+    ) throws -> Change {
+        guard seconds > 0 else { return try clear(for: habit, on: day, in: context) }
+        return try change(for: habit, on: day, in: context) {
+            logger.logTimerSession(for: habit, seconds: seconds, on: day, in: context)
+            return seconds
+        }
     }
 
-    /// Empties the day: deletes its record, or zeroes it when a note
-    /// would otherwise be lost.
+    /// Deletes the day's record or zeroes it to preserve a note.
     @discardableResult
-    func clear(for habit: HabitRecord, on day: Date, in context: ModelContext) -> Change {
+    func clear(for habit: HabitRecord, on day: Date, in context: ModelContext) throws -> Change {
+        try change(for: habit, on: day, in: context) {
+            logger.clear(for: habit, on: day, in: context)
+            return 0
+        }
+    }
+
+    func setNote(_ note: String?, for habit: HabitRecord, on day: Date, in context: ModelContext) throws {
+        try logger.saveChanges(for: habit, on: day, in: context) {
+            logger.setNote(for: habit, on: day, to: note, in: context)
+        }
+    }
+
+    private func change(
+        for habit: HabitRecord, on day: Date, in context: ModelContext, _ mutate: () -> Double
+    ) throws -> Change {
         let before = logger.value(for: habit, on: day)
-        logger.clear(for: habit, on: day, in: context)
-        commit(in: context)
-        return Change(before: before, after: 0)
-    }
-
-    /// Sets or removes the day's note. No `Change`: the value is
-    /// untouched, so there is nothing for a haptic to compare.
-    func setNote(_ note: String?, for habit: HabitRecord, on day: Date, in context: ModelContext) {
-        logger.setNote(for: habit, on: day, to: note, in: context)
-        commit(in: context)
-    }
-
-    private func commit(in context: ModelContext) {
-        try? context.save()
-        WidgetReloader.reloadAll(using: context)
+        return try logger.saveChanges(for: habit, on: day, in: context) {
+            Change(before: before, after: mutate())
+        }
     }
 }

@@ -131,7 +131,7 @@ struct TimerLogSheet: View {
         let logger = CompletionLogger(calendar: calendar)
         let instant = dayBoundary.loggingInstant(for: .now, on: today)
         do {
-            try CompletionLogger.saveChanges(in: modelContext) {
+            try logger.saveChanges(for: habit, on: instant, in: modelContext) {
                 if minutes == 0 {
                     // A zero-minute entry clears the day, keeping any note.
                     logger.clear(for: habit, on: instant, in: modelContext)
