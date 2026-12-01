@@ -24,5 +24,5 @@ jobs:
           log = (Path(os.environ["RUNNER_TEMP"]) / "evidence/tests.log").read_text(errors="replace").splitlines()
           for i, line in enumerate(log):
               if "error: -[" in line:
-                  print("\n".join(log[max(0, i - 21):i + 2]))
+                  print("\n".join(log[max(0, i - 75):i + 2]))
           PY
