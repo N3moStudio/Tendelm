@@ -10,7 +10,7 @@ public protocol BackupImporting: Sendable {
     /// `BackupError.invalidJSON` on structural failure, or
     /// `BackupError.unsupportedVersion` when the file's `formatVersion`
     /// exceeds what this app knows how to read.
-    func parse(data: Data) throws -> BackupDocument
+    nonisolated func parse(data: Data) throws -> BackupDocument
 
     /// Count how many habits and completions in `document` would be new
     /// vs. updated if applied against the current store — without
@@ -29,7 +29,7 @@ public protocol BackupImporting: Sendable {
 public struct DefaultBackupImporter: BackupImporting {
     public init() {}
 
-    public func parse(data: Data) throws -> BackupDocument {
+    nonisolated public func parse(data: Data) throws -> BackupDocument {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         let document: BackupDocument

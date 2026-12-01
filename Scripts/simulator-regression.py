@@ -48,45 +48,54 @@ def run(*command, timeout, log=None):
             print(line)
 
 
-def boot_simulator(device, appearance, evidence):
-    inventory = run("xcrun", "simctl", "list", "devices", "available", "-j", timeout=90)
-    (evidence / "available-devices.json").write_text(inventory)
-    runtimes = json.loads(inventory)["devices"]
-    preferred = ("17 Pro", "16e", "17e", "SE") if device == "iPhone" else ("Air", "Pro")
-    for runtime in sorted(runtimes, key=lambda name: tuple(map(int, re.findall(r"\d+", name))), reverse=True):
-        if ".iOS-" not in runtime:
-            continue
-        devices = [candidate for candidate in runtimes[runtime] if candidate["name"].startswith(device)]
-        if devices:
-            break
-    else:
-        raise RuntimeError(f"No available {device} simulator.")
-
-    def rank(candidate):
-        return next((index for index, name in enumerate(preferred) if name in candidate["name"]), len(preferred))
-
-    models = dict.fromkeys(candidate["deviceTypeIdentifier"] for candidate in sorted(devices, key=rank))
-    last_error = None
-    for attempt, model in enumerate(list(models)[:2], start=1):
-        udid = run("xcrun", "simctl", "create", f"Tendelm CI {attempt}", model, runtime, timeout=120).strip()
-        (evidence / f"destination-{attempt}.json").write_text(
-            json.dumps({"runtime": runtime, "appearance": appearance, "model": model, "udid": udid}, indent=2) + "\n"
-        )
-        try:
-            run("xcrun", "simctl", "boot", udid, timeout=120, log=evidence / f"boot-{attempt}.log")
-            run("xcrun", "simctl", "bootstatus", udid, timeout=360, log=evidence / f"bootstatus-{attempt}.log")
-            run("xcrun", "simctl", "ui", udid, "appearance", appearance, timeout=60)
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
-            last_error = error
-            print(f"{model} did not boot: {error}", file=sys.stderr, flush=True)
-            # Release only the failed simulator owned by this job before trying the other model.
-            try:
-                run("xcrun", "simctl", "shutdown", udid, timeout=60, log=evidence / f"shutdown-{attempt}.log")
-            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-                pass
+def simulator_destination(device, evidence):
+    # The serial Xcode action owns first boot, as in the repository's Makefile.
+    command = ["make", "sim"]
+    if device == "iPad":
+        inventory = run("xcrun", "simctl", "list", "devices", "available", "-j", timeout=90)
+        (evidence / "available-ipads.json").write_text(inventory)
+        runtimes = json.loads(inventory)["devices"]
+        for runtime in sorted(runtimes, key=lambda name: tuple(map(int, re.findall(r"\d+", name))), reverse=True):
+            if ".iOS-" not in runtime:
+                continue
+            pads = [candidate for candidate in runtimes[runtime] if candidate["name"].startswith("iPad")]
+            if pads:
+                break
         else:
-            return udid
-    raise RuntimeError(f"Could not boot a {device} simulator.") from last_error
+            raise RuntimeError("No available iPad simulator.")
+        model = next((candidate["name"] for candidate in pads if "Air" in candidate["name"]), pads[0]["name"])
+        command.append(f"SIMULATOR={model}")
+
+    run(*command, timeout=180, log=evidence / "create-simulator.log")
+    name = f"Tendelm {Path.cwd().name}"
+    (evidence / "destination.json").write_text(json.dumps({"name": name, "family": device}, indent=2) + "\n")
+    return name
+
+
+def configure_system_services(root, evidence, name, dark, files):
+    if not dark and not files:
+        return
+    # Xcode boots the simulator without the raw simctl bootstatus gate.
+    # This small, known suite leaves it running for system configuration.
+    run(
+        *test_command(root, name), "-only-testing:TendelmTests/AppPaletteTests",
+        "-resultBundlePath", str(evidence / "Warmup.xcresult"),
+        "-collect-test-diagnostics", "never", timeout=960, log=evidence / "warmup.log",
+    )
+    inventory = run("xcrun", "simctl", "list", "devices", "booted", "-j", timeout=90)
+    (evidence / "booted-devices.json").write_text(inventory)
+    devices = json.loads(inventory)["devices"]
+    simulator = next((item for items in devices.values() for item in items if item["name"] == name), None)
+    if simulator is None:
+        raise RuntimeError(f"Xcode did not leave the dedicated simulator '{name}' running.")
+    udid = simulator["udid"]
+    if dark:
+        run("xcrun", "simctl", "ui", udid, "appearance", "dark", timeout=90)
+    if files:
+        run("xcrun", "simctl", "launch", udid, "com.apple.DocumentsApp",
+            timeout=90, log=evidence / "files-launch.log")
+        container = run("xcrun", "simctl", "get_app_container", udid, "com.apple.DocumentsApp", "data", timeout=90)
+        (evidence / "files-container.txt").write_text(container)
 
 def xctestrun(root):
     files = list((root / "Products").glob("*.xctestrun"))
@@ -95,10 +104,10 @@ def xctestrun(root):
     return files[0]
 
 
-def test_command(root, udid):
+def test_command(root, name):
     return [
         "xcodebuild", "test-without-building", "-xctestrun", str(xctestrun(root)),
-        "-destination", f"platform=iOS Simulator,id={udid}", "-parallel-testing-enabled", "NO",
+        "-destination", f"platform=iOS Simulator,name={name}", "-parallel-testing-enabled", "NO",
     ]
 
 
@@ -231,21 +240,14 @@ def test(root, evidence, lane):
         selected = plan["shards"][lane]
         expected = len(selected)
     (evidence / "selected-tests.txt").write_text("\n".join(selected) + "\n")
-    udid = boot_simulator(
-        "iPad" if lane == "ipad" else "iPhone",
-        "dark" if lane == "appearance-dark" else "light",
-        evidence,
-    )
-    if any("FilesImport" in test.split("/")[1] for test in selected if "/" in test):
-        run("xcrun", "simctl", "launch", udid, "com.apple.DocumentsApp",
-            timeout=90, log=evidence / "files-launch.log")
-        files_container = run("xcrun", "simctl", "get_app_container", udid, "com.apple.DocumentsApp", "data", timeout=90)
-        (evidence / "files-container.txt").write_text(files_container)
+    name = simulator_destination("iPad" if lane == "ipad" else "iPhone", evidence)
+    files = any("FilesImport" in test.split("/")[1] for test in selected if "/" in test)
+    configure_system_services(root, evidence, name, dark=lane == "appearance-dark", files=files)
     result = evidence / "Tests.xcresult"
     failure = None
     try:
         run(
-            *test_command(root, udid), "-resultBundlePath", str(result), "-test-timeouts-enabled", "YES",
+            *test_command(root, name), "-resultBundlePath", str(result), "-test-timeouts-enabled", "YES",
             "-default-test-execution-time-allowance", "300", "-maximum-test-execution-time-allowance", "420",
             "-collect-test-diagnostics", "never",
             *(f"-only-testing:{test}" for test in selected), timeout=3300, log=evidence / "tests.log",

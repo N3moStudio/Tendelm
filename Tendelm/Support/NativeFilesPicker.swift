@@ -40,6 +40,8 @@ struct NativeFilesPicker: UIViewControllerRepresentable {
 }
 
 enum ImportFileReader {
+    nonisolated static let backupMaximumBytes = 32 * 1_024 * 1_024
+
     @concurrent
     nonisolated static func read(_ url: URL, maximumBytes: Int) async throws -> Data {
         guard url.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
