@@ -33,6 +33,7 @@ jobs:
           import SwiftData
           @Model final class Habit {
             var name: String = "original"
+            init() {}
             @Relationship(deleteRule: .cascade, inverse: \Completion.habit)
             var completions: [Completion]? = []
           }
@@ -88,8 +89,10 @@ jobs:
             let saved = try store.fetch(FetchDescriptor<Completion>())
             print("PROBE \(method) \(operation): live \(habit.completions?.map { "\($0.value):\($0.note ?? "-"):\($0.isDeleted)" } ?? []) dirty=\(context.hasChanges) name=\(habit.name) db=\(saved.map(\.value))")
           }
-          for method in ["rollback", "process", "undo", "undo-rollback", "restore", "transaction"] {
-            for operation in ["update", "insert", "delete"] { try probe(method, operation) }
+          try await MainActor.run {
+            for method in ["rollback", "process", "undo", "undo-rollback", "restore", "transaction"] {
+              for operation in ["update", "insert", "delete"] { try probe(method, operation) }
+            }
           }
           SWIFT
           swift "$RUNNER_TEMP/Probe.swift"
