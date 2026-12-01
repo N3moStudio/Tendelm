@@ -1,28 +1,32 @@
-name: Read tracker editor failures
+name: Check actual Files selection behavior in Swift
 on:
   push:
     branches: [qa/simulator-journey-evidence]
 permissions:
-  actions: read
   contents: read
 jobs:
-  inspect:
+  selection:
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
         with:
-          name: app-journey-results-personal-editor
-          github-token: ${{ github.token }}
-          run-id: 46719985253
-          path: ${{ runner.temp }}/evidence
-      - name: Print test errors and the preceding interaction
+          ref: a30e7e22cc2b6fd668acd223a5ec9b937574c9a6
+      - name: Compile and run the three production handoff regressions
         run: |
-          python3 - <<'PY'
-          import os
-          from pathlib import Path
-          log = (Path(os.environ["RUNNER_TEMP"]) / "evidence/tests.log").read_text(errors="replace").splitlines()
-          for i, line in enumerate(log):
-              if "error: -[" in line:
-                  print("\n".join(log[max(0, i - 75):i + 2]))
-          PY
+          set -euo pipefail
+          scratch="$RUNNER_TEMP/FilesHandoff"
+          mkdir -p "$scratch/Sources/Tendelm" "$scratch/Tests/TendelmTests"
+          cat > "$scratch/Package.swift" <<'SWIFT'
+          // swift-tools-version: 6.0
+          import PackageDescription
+          let package = Package(name: "Tendelm", targets: [
+              .target(name: "Tendelm"),
+              .testTarget(name: "TendelmTests", dependencies: ["Tendelm"])
+          ])
+          SWIFT
+          awk '/^struct NativeFilesSelection [{]/{emit=1} emit{print} emit && /^}/{exit}' Tendelm/Support/NativeFilesPicker.swift > "$scratch/selection.swift"
+          test -s "$scratch/selection.swift"
+          { echo 'import Foundation'; cat "$scratch/selection.swift"; } > "$scratch/Sources/Tendelm/NativeFilesSelection.swift"
+          cp TendelmTests/NativeFilesSelectionTests.swift "$scratch/Tests/TendelmTests/"
+          swift test --package-path "$scratch"
