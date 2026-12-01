@@ -1,0 +1,40 @@
+name: Read habit-logging journey evidence
+on:
+  push:
+    branches: [qa/celebration-journey-probe]
+permissions:
+  actions: read
+jobs:
+  habit-logging-evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 15528717824
+          run-id: 46719985253
+          github-token: ${{ github.token }}
+          path: evidence
+      - name: Print exact failure activities
+        run: |
+          find evidence -maxdepth 2 -type f -print
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          p = next(Path('evidence').rglob('tests.log'))
+          text = p.read_text(errors='replace')
+          pattern = r"Test Case '-\[(?:TendelmUITests\.)?(?:DayCompletionCelebrationTests|LogValueSheetTests|OverviewDayEditTests) (?:testCompletingTheOnlyDueHabitShowsTheCelebration|testTheCelebrationLetsTouchesThrough|testTypingACounterValueReplacesThePrefill|testTypingASessionLengthReplacesThePrefill|testMarkingABinaryHabitDoneFromTheOverviewPopover)\]'"
+          matches = list(re.finditer(pattern, text))
+          for match in matches:
+              if text[match.end():].startswith(' started.'):
+                  end = text.find('\n' + match.group(), match.end())
+                  if end < 0:
+                      end = text.find('\nTest Case ', match.end())
+                  head = text[match.start():end if end >= 0 else None]
+                  for row in head.splitlines():
+                      if not re.search(r'Wait for .*idle|Setting up automation session|Check for interrupting elements', row):
+                          print(row)
+          if not matches:
+              print('\n'.join(row for row in text.splitlines() if 'Celebration' in row or 'LogValueSheet' in row))
+              raise SystemExit('No XCTest blocks matched')
+          PY
