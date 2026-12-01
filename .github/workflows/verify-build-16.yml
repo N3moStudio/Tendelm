@@ -1,0 +1,49 @@
+name: Build 16 device IPA and iPhone unit tests
+on:
+  push:
+    branches: [qa/build-16-verification]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-26-intel
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c79104475cf8476ef47ea995a3b5e4a635b55c6a
+      - run: sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
+      - name: Build and inspect the iPhone and iPad IPA
+        run: bash Scripts/package-personal.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Tendelm-1.0.13-build-16-IPA
+          path: .build-personal-*/*.ipa
+          include-hidden-files: true
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-16-package-inspection
+          path: .build-personal-*/package-inspection.json
+          include-hidden-files: true
+          if-no-files-found: error
+      - name: Build simulator products and prepare the test plan
+        run: python3 Scripts/simulator-regression.py prepare "$RUNNER_TEMP/DerivedData" "$RUNNER_TEMP/preparation"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: simulator-test-products-build-16
+          path: ${{ runner.temp }}/preparation/simulator-products.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
+      - name: Run the complete unit suite
+        run: python3 Scripts/simulator-regression.py unit "$RUNNER_TEMP/DerivedData/Build" "$RUNNER_TEMP/evidence"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-16-simulator-evidence
+          path: |
+            ${{ runner.temp }}/evidence
+            ${{ runner.temp }}/preparation/*.log
+            ${{ runner.temp }}/preparation/*.json
+          retention-days: 7
