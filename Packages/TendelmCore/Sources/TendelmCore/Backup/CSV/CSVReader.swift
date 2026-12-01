@@ -15,7 +15,7 @@ nonisolated public enum CSVParseError: Error, Equatable, Sendable {
 
 /// Parses RFC 4180 CSV text into rows of fields.
 ///
-/// This is a character-by-character state machine rather than a
+/// This is a Unicode scalar state machine rather than a
 /// `split(separator:)` pass, because a quoted field may legitimately
 /// contain the delimiter *and* line breaks. Tendelm completion notes are
 /// free text, so multi-line fields are a real case here, not a
@@ -27,21 +27,21 @@ nonisolated public enum CSVReader {
     public static func parse(_ text: String) throws -> [[String]] {
         var rows: [[String]] = []
         var fields: [String] = []
-        var field = ""
+        var field = String.UnicodeScalarView()
         var inQuotes = false
         var rowIsEmpty = true
         var line = 1
         var quoteStartLine = 1
 
         func endField() {
-            fields.append(field)
-            field = ""
+            fields.append(String(field))
+            field = String.UnicodeScalarView()
         }
 
         func endRow() {
             guard !rowIsEmpty else {
                 fields = []
-                field = ""
+                field = String.UnicodeScalarView()
                 return
             }
             endField()
@@ -50,47 +50,45 @@ nonisolated public enum CSVReader {
             rowIsEmpty = true
         }
 
-        var index = text.startIndex
-        while index < text.endIndex {
-            let character = text[index]
+        // CSV punctuation is ASCII syntax, even when the next scalar
+        // would attach to it as part of a Swift Character.
+        let scalars = text.unicodeScalars
+        var index = scalars.startIndex
+        while index < scalars.endIndex {
+            let scalar = scalars[index]
+            let next = scalars.index(after: index)
 
-            if inQuotes {
-                if character == "\"" {
-                    let next = text.index(after: index)
-                    if next < text.endIndex, text[next] == "\"" {
-                        // Doubled quote: one literal quote, skip the pair.
-                        field.append("\"")
-                        index = next
-                    } else {
-                        inQuotes = false
-                    }
+            switch scalar {
+            case "\r", "\n":
+                let isCRLF = scalar == "\r" && next < scalars.endIndex && scalars[next] == "\n"
+                line += 1
+                if inQuotes {
+                    field.append(scalar)
+                    if isCRLF { field.append("\n") }
                 } else {
-                    if Self.isLineBreak(character) { line += 1 }
-                    field.append(character)
+                    endRow()
                 }
-            } else {
-                switch character {
-                case "\"":
-                    inQuotes = true
+                index = isCRLF ? scalars.index(after: next) : next
+                continue
+            case "\"" where inQuotes && next < scalars.endIndex && scalars[next] == "\"":
+                field.append("\"")
+                index = scalars.index(after: next)
+                continue
+            case "\"":
+                inQuotes.toggle()
+                if inQuotes {
                     rowIsEmpty = false
                     quoteStartLine = line
-                case CSVWriter.delimiter:
-                    rowIsEmpty = false
-                    endField()
-                case "\r\n", "\r", "\n":
-                    // `\r\n` is matched as its own case because Swift
-                    // clusters it into a single `Character` equal to
-                    // neither `"\r"` nor `"\n"` — no lookahead needed,
-                    // but omitting the case drops the row break.
-                    line += 1
-                    endRow()
-                default:
-                    rowIsEmpty = false
-                    field.append(character)
                 }
+            case CSVWriter.delimiterScalar where !inQuotes:
+                rowIsEmpty = false
+                endField()
+            default:
+                rowIsEmpty = false
+                field.append(scalar)
             }
 
-            index = text.index(after: index)
+            index = next
         }
 
         if inQuotes {
@@ -101,12 +99,5 @@ nonisolated public enum CSVReader {
         endRow()
 
         return rows
-    }
-
-    /// True for `\n`, `\r`, and the clustered `\r\n` character. Checked
-    /// over unicode scalars so the CRLF grapheme counts as one break
-    /// rather than none.
-    private static func isLineBreak(_ character: Character) -> Bool {
-        character.unicodeScalars.contains { $0 == "\n" || $0 == "\r" }
     }
 }

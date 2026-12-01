@@ -10,6 +10,8 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - name: Run seeded property checks against production CSV
         shell: bash
         run: |
@@ -129,6 +131,21 @@ jobs:
               }),
           ]
           
+          var unicodeSampler = Sampler(state: 0x435356554E49434F)
+          let boundaries = ["\u{0301}", "\u{FE0F}", "\u{200D}", "a,\u{0301}", "a\"\u{0301}", "\r\n"]
+          for _ in 0..<256 {
+              let rows = (0..<3).map { _ in
+                  (0..<6).map { _ in boundaries[unicodeSampler.next(boundaries.count)] + unicodeSampler.field() }
+              }
+              try testRows(rows)
+          }
+          let loneCR = try CSVReader.parse("a,b\rc,d\r")
+          guard loneCR == [["a", "b"], ["c", "d"]] else { throw Failure("lone CR row separators changed") }
+          do {
+              _ = try CSVReader.parse("one,two\r\n\"closed\r\nrow\",ok\r\n\"open\nline")
+              throw Failure("an unterminated quoted field was accepted")
+          } catch CSVParseError.unterminatedQuote(let line) where line == 4 {}
+          print("PASS: 1,024 adversarial Unicode matrix checks, lone CR and CRLF quote error line")
           var errors = 0
           for (label, check) in boundaryChecks {
               do {
@@ -147,3 +164,64 @@ jobs:
             "$core"/Models/{Completion,Frequency,Habit,HabitIcon,HabitType,TimeSinceTracker,Weekday}.swift \
             "$probe/HabitColor.swift" "$probe/main.swift" -o "$probe/probe"
           "$probe/probe"
+          package="$probe/swift-package"
+          mkdir -p "$package"/Sources/{Tendelm,TendelmCore} "$package/Tests/CSVTests"
+          cat > "$package/Package.swift" <<'SWIFT'
+          // swift-tools-version: 6.0
+          import PackageDescription
+          let package = Package(
+              name: "TendelmCSVValidation",
+              targets: [
+                  .target(name: "TendelmCore"),
+                  .target(name: "Tendelm", dependencies: ["TendelmCore"]),
+                  .testTarget(name: "CSVTests", dependencies: ["Tendelm", "TendelmCore"]),
+              ]
+          )
+          SWIFT
+          printf '// App module import for the repository test files.\n' > "$package/Sources/Tendelm/Import.swift"
+          cp "$core"/Backup/CSV/*.swift "$core"/Backup/{BackupDocument,BackupError,HabitBackup,CompletionBackup}.swift "$core"/Models/{Completion,Frequency,Habit,HabitIcon,HabitType,TimeSinceTracker,Weekday}.swift "$probe/HabitColor.swift" "$package/Sources/TendelmCore/"
+          cp TendelmTests/{CSVBackupCoderTests,CSVReaderTests,CSVWriterTests}.swift "$package/Tests/CSVTests/"
+          swift test --package-path "$package" --jobs 4
+          mkdir -p "$probe/baseline" "$probe/perf"
+          git show "HEAD^:$core/Backup/CSV/CSVReader.swift" > "$probe/baseline/CSVReader.swift"
+          git show "HEAD^:$core/Backup/CSV/CSVWriter.swift" > "$probe/baseline/CSVWriter.swift"
+          cat > "$probe/perf/main.swift" <<'SWIFT'
+          import Foundation
+          
+          func timed<Value>(_ operation: () throws -> Value) rethrows -> (Value, Double) {
+              let start = ProcessInfo.processInfo.systemUptime
+              let result = try operation()
+              return (result, (ProcessInfo.processInfo.systemUptime - start) * 1_000)
+          }
+          
+          func benchmark(_ fixture: String, _ rows: [[String]]) throws {
+              let warmup = CSVWriter.write(rows)
+              guard try CSVReader.parse(warmup) == rows else { fatalError("warmup changed \(fixture)") }
+              var writes: [Double] = []
+              var parses: [Double] = []
+              let expectedLength = warmup.utf8.count
+              for _ in 0..<5 {
+                  let (csv, writeTime) = timed { CSVWriter.write(rows) }
+                  let (decoded, readTime) = try timed { try CSVReader.parse(csv) }
+                  guard decoded == rows, csv.utf8.count == expectedLength else { fatalError("unstable output") }
+                  writes.append(writeTime)
+                  parses.append(readTime)
+              }
+              let writeMedian = writes.sorted()[2]
+              let readMedian = parses.sorted()[2]
+              print("\(fixture) bytes=\(expectedLength) write_ms=\(String(format: "%.1f", writeMedian)) read_ms=\(String(format: "%.1f", readMedian))")
+          }
+          
+          let note = String(repeating: "Café, \"quotation\"\r\n日本語 and 🙂\n", count: 8)
+          let metadata = ["2", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "Read", "daily", "counter:8", "2026-12-01T12:00:00Z", "", "blue", "circle", "true", "9", "30", "bbbbaabb-cccc-dddd-eeee-ffffffffffff", "2026-12-01T14:00:00Z", "2.5"]
+          let rows = (0..<10_000).map { _ in metadata + [note] }
+          try benchmark("many-rows", rows)
+          let largeNote = String(repeating: "Café, \"quote\"\r\n日本語🙂\n", count: 135_000)
+          try benchmark("large-field", [metadata + [largeNote]])
+          SWIFT
+          swiftc -O "$probe"/baseline/*.swift "$probe/perf/main.swift" -o "$probe/perf/before"
+          swiftc -O "$core"/Backup/CSV/{CSVReader,CSVWriter}.swift "$probe/perf/main.swift" -o "$probe/perf/after"
+          for version in before after; do
+            echo "Benchmark $version"
+            /usr/bin/time -f 'maxrss_kib=%M' "$probe/perf/$version"
+          done
