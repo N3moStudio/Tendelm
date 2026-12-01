@@ -1,0 +1,145 @@
+name: Validate backup CSV round trips
+on:
+  push:
+    branches: [qa/csv-roundtrip-probe]
+permissions:
+  contents: read
+jobs:
+  csv-probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run seeded property checks against production CSV
+        shell: bash
+        run: |
+          set -euo pipefail
+          swift --version
+          core=Packages/TendelmCore/Sources/TendelmCore
+          probe=$(mktemp -d)
+          trap 'rm -rf "$probe"' EXIT
+          # Keep the production HabitColor wire values and omit SwiftUI/UIKit color rendering.
+          sed -n '/^nonisolated public enum HabitColor:/p; /^    case [a-z][a-z]*$/p' "$core/Models/HabitColor.swift" > "$probe/HabitColor.swift"
+          printf '}\n' >> "$probe/HabitColor.swift"
+          cat > "$probe/main.swift" <<'SWIFT'
+          import Foundation
+          
+          struct Sampler {
+              var state: UInt64 = 0x54454E44454C4D
+              mutating func next(_ upperBound: Int) -> Int {
+                  state = state &* 2_862_933_555_777_941_757 &+ 3_037_000_493
+                  return Int((state >> 32) % UInt64(upperBound))
+              }
+              mutating func field() -> String {
+                  let atoms = ["", "a", "é", "e\u{301}", "漢字", "العربية", "👩‍👩‍👦", "🙂",
+                               " a ", "\t", "\"", ",", "\n", "\r", "\r\n", "\u{2028}"]
+                  return (0..<next(9)).map { _ in atoms[next(atoms.count)] }.joined()
+              }
+          }
+          
+          func bytes(_ rows: [[String]]) -> [[[UInt8]]] {
+              rows.map { row in row.map { Array($0.utf8) } }
+          }
+          
+          func descriptions(_ rows: [[String]]) -> String {
+              rows.map { $0.map { String(reflecting: $0) }.joined(separator: ", ") }.joined(separator: " | ")
+          }
+          
+          func testRows(_ rows: [[String]]) throws {
+              let lf = CSVWriter.write(rows)
+              let crlf = rows.map { String(CSVWriter.write([$0]).dropLast()) }.joined(separator: "\r\n") + "\r\n"
+              for text in [lf, crlf, String(lf.dropLast()), String(crlf.dropLast())] {
+                  let actual = try CSVReader.parse(text)
+                  guard bytes(actual) == bytes(rows) else {
+                      throw Failure("wanted \(descriptions(rows)); parsed \(descriptions(actual))")
+                  }
+              }
+          }
+          
+          struct Failure: Error, CustomStringConvertible {
+              let description: String
+              init(_ description: String) { self.description = description }
+          }
+          
+          let id = UUID(uuidString: "11111111-1111-1111-1111-111111111111")!
+          let completionID = UUID(uuidString: "22222222-2222-2222-2222-222222222222")!
+          let trackerID = UUID(uuidString: "33333333-3333-3333-3333-333333333333")!
+          let timestamp = Date(timeIntervalSince1970: 1_700_000_000)
+          let coder = CSVBackupCoder(now: { Date(timeIntervalSince1970: 1_700_000_000) })
+          
+          func testBackup(name: String, note: String, trackerName: String, hasCompletion: Bool) throws {
+              let normalizedNote = note.isEmpty ? nil : note
+              let habit = HabitBackup(id: id, name: name, frequency: .daily, type: .counter(target: 7),
+                                      createdAt: timestamp, color: .mint, icon: "circle", remindersEnabled: false,
+                                      reminderHour: 9, reminderMinute: 0,
+                                      completions: hasCompletion ? [CompletionBackup(id: completionID, date: timestamp,
+                                                                                        value: 1.25, note: note)] : [])
+              let tracker = TimeSinceTracker(id: trackerID, name: trackerName, startedAt: timestamp,
+                                             color: .blue, sortOrder: 1)
+              let document = BackupDocument(exportedAt: timestamp, appVersion: "probe",
+                                            habits: [habit], timeSinceTrackers: [tracker])
+              let restored = try coder.decode(coder.encode(document))
+              guard restored.habits.count == 1, restored.timeSinceTrackers.count == 1,
+                    restored.habits[0].name.utf8.elementsEqual(name.utf8),
+                    restored.timeSinceTrackers[0].name.utf8.elementsEqual(trackerName.utf8),
+                    restored.habits[0].completions.count == (hasCompletion ? 1 : 0) else {
+                  throw Failure("the restored backup changed a name or lost a row")
+              }
+              if hasCompletion {
+                  let actual = restored.habits[0].completions[0].note.map { Array($0.utf8) }
+                  guard actual == normalizedNote.map({ Array($0.utf8) }) else {
+                      throw Failure("the restored backup note changed")
+                  }
+              }
+          }
+          
+          var sampler = Sampler()
+          try testRows([["", "é,🙂", "\"", "x\r\ny\nz", ""], ["", "", "e\u{301}", "", ""]])
+          for seedIndex in 0..<512 {
+              let width = 2 + sampler.next(15)
+              let rows = (0..<(1 + sampler.next(5))).map { _ in (0..<width).map { _ in sampler.field() } }
+              do {
+                  try testRows(rows)
+                  try testBackup(name: sampler.field(), note: sampler.field(), trackerName: sampler.field(),
+                                 hasCompletion: seedIndex.isMultiple(of: 5) == false)
+              } catch {
+                  throw Failure("seed index \(seedIndex): \(error)")
+              }
+          }
+          print("PASS: 2,052 CSV matrix checks (seed 0x54454E44454C4D), 512 backup documents")
+          
+          let boundaryChecks: [(String, () throws -> Void)] = [
+              ("unquoted field starts with combining acute", { try testRows([["first", "\u{301}accent", "last"]]) }),
+              ("quoted field starts with combining acute", { try testRows([["first", "\u{301}accent,quote\"", "last"]]) }),
+              ("comma followed by combining acute is escaped", {
+                  let csv = CSVWriter.write([["comma,\u{301}accent", "last"]])
+                  guard csv == "\"comma,\u{301}accent\",last\n" else {
+                      throw Failure("missing the enclosing RFC 4180 quotes: \(String(reflecting: csv))")
+                  }
+              }),
+              ("habit name starts with combining acute", {
+                  try testBackup(name: "\u{301}accent", note: "safe", trackerName: "safe", hasCompletion: true)
+              }),
+              ("quoted note starts with combining acute", {
+                  try testBackup(name: "safe", note: "\u{301}accent,quote\"", trackerName: "safe", hasCompletion: true)
+              }),
+          ]
+          
+          var errors = 0
+          for (label, check) in boundaryChecks {
+              do {
+                  try check()
+                  print("PASS: \(label)")
+              } catch {
+                  errors += 1
+                  print("FAIL: \(label): \(error)")
+              }
+          }
+          print("Unicode CSV boundary failures: \(errors) of \(boundaryChecks.count)")
+          if errors > 0 { exit(1) }
+          SWIFT
+          swiftc -swift-version 6 "$core"/Backup/CSV/*.swift \
+            "$core"/Backup/{BackupDocument,BackupError,HabitBackup,CompletionBackup}.swift \
+            "$core"/Models/{Completion,Frequency,Habit,HabitIcon,HabitType,TimeSinceTracker,Weekday}.swift \
+            "$probe/HabitColor.swift" "$probe/main.swift" -o "$probe/probe"
+          "$probe/probe"
