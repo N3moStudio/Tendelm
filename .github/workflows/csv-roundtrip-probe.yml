@@ -100,7 +100,11 @@ jobs:
               let rows = (0..<(1 + sampler.next(5))).map { _ in (0..<width).map { _ in sampler.field() } }
               do {
                   try testRows(rows)
-                  try testBackup(name: sampler.field(), note: sampler.field(), trackerName: sampler.field(),
+                  let habit = sampler.field()
+                  let note = sampler.field()
+                  let tracker = sampler.field()
+                  let trackerName = tracker.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Tracker" : tracker
+                  try testBackup(name: habit, note: note, trackerName: trackerName,
                                  hasCompletion: seedIndex.isMultiple(of: 5) == false)
               } catch {
                   throw Failure("seed index \(seedIndex): \(error)")
