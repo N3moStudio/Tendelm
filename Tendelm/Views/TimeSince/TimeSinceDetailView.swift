@@ -7,6 +7,7 @@ struct TimeSinceDetailView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @Environment(\.calendar) private var calendar
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @Query private var records: [TimeSinceRecord]
     private enum Sheet: String, Identifiable {
@@ -16,6 +17,7 @@ struct TimeSinceDetailView: View {
     @State private var sheet: Sheet?
     @State private var showsDelete = false
     @State private var undoAction: TimeSinceUndoAction?
+    @State private var pendingPreviousResetUndo: PreviousResetChange?
     @State private var error: String?
     @State private var feedback = 0
 
@@ -110,13 +112,16 @@ struct TimeSinceDetailView: View {
                 .accessibilityIdentifier("timeSince.options")
             }
         }
-        .sheet(item: $sheet) { selection in
+        .sheet(item: $sheet, onDismiss: offerUndoAfterSheet) { selection in
             if let value = tracker {
                 switch selection {
                 case .edit: TimeSinceEditor(tracker: value)
                 case .previousReset: PreviousResetSheet(tracker: value, onSave: recordPreviousReset)
                 }
             }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { pendingPreviousResetUndo = nil }
         }
         .confirmationDialog("Move this tracker to Recently Deleted?", isPresented: $showsDelete, titleVisibility: .visible) {
             Button("Delete tracker", role: .destructive) {
@@ -190,7 +195,13 @@ struct TimeSinceDetailView: View {
         guard var value = tracker else { throw TimeSinceError.invalidTracker }
         let change = try value.recordPreviousReset(at: date)
         try TimeSinceStore().save(value, in: context)
-        showUndo(.added(change))
+        pendingPreviousResetUndo = change
         feedback += 1
+    }
+
+    private func offerUndoAfterSheet() {
+        guard let change = pendingPreviousResetUndo else { return }
+        pendingPreviousResetUndo = nil
+        if scenePhase == .active { showUndo(.added(change)) }
     }
 }

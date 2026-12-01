@@ -4,12 +4,12 @@ import TendelmCore
 private struct TimeSinceUndoToast: ViewModifier {
     @Binding var action: TimeSinceUndoAction?
     let undo: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
 
     func body(content: Content) -> some View {
         content
-            .safeAreaInset(edge: .bottom, alignment: .trailing, spacing: 0) {
+            // Keep the control in the viewport while the list settles after an edit.
+            .overlay(alignment: .bottomTrailing) {
                 if let action {
                     Button(action: undo) {
                         Label("Undo", systemImage: "arrow.uturn.backward")
@@ -27,10 +27,8 @@ private struct TimeSinceUndoToast: ViewModifier {
                     .accessibilityIdentifier("timeSince.undo")
                     .padding(.horizontal, 16)
                     .padding(.bottom, 12)
-                    .transition(.opacity)
                 }
             }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: action?.id)
             .task(id: action?.id) {
                 guard let pending = action else { return }
                 do { try await ContinuousClock().sleep(until: pending.deadline) }

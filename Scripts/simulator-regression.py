@@ -22,9 +22,9 @@ PHONE_CLASSES = {
     "settings": {
         "DayStartPickerTests", "PasteImportTests", "SettingsPresentationUITests",
     },
-    "habit-history": {
-        "ArchivedHabitsTests", "CompletionHistoryTests", "DayEditPopoverTests",
-    },
+    "archive": {"ArchivedHabitsTests"},
+    "completion-history": {"CompletionHistoryTests"},
+    "day-edit": {"DayEditPopoverTests"},
     "habit-logging": {
         "DayCompletionCelebrationTests", "LogValueSheetTests", "OverviewDayEditTests",
         "PreStartDayTests",
@@ -211,7 +211,7 @@ def write_summary(evidence, result, lane, expected):
         timeout=60,
     ))
     (evidence / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-    items = (f"**{lane}** � {summary['passedTests']} passed, {summary['failedTests']} failed, "
+    items = (f"**{lane}**  {summary['passedTests']} passed, {summary['failedTests']} failed, "
              f"{summary['skippedTests']} skipped, {summary['totalTestCount']} recorded")
     if lane == "unit":
         items += f" (minimum {MINIMUM_UNIT_TESTS})"
@@ -255,10 +255,13 @@ def test(root, evidence, lane):
         )
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
         failure = error
-    if result.is_dir():
+        print(f"Xcode exited before the result summary: {error}", file=sys.stderr, flush=True)
+    if (result / "Info.plist").is_file():
         write_summary(evidence, result, lane, expected)
     elif failure is None:
-        raise RuntimeError("Xcode did not produce a test result bundle.")
+        raise RuntimeError("Xcode did not finalize a test result bundle.")
+    else:
+        print("The incomplete XCTest result cannot provide recorded test counts.", file=sys.stderr)
     if failure is not None:
         raise failure
 

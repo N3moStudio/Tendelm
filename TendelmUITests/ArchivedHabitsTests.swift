@@ -140,7 +140,7 @@ final class ArchivedHabitsTests: TendelmUITestCase {
         let row = todayRow(habitID, in: app)
         scrollClearOfTabBar(row, in: app)
 
-        row.tap()
+        tapTodayRowDetail(row, in: app)
         let archive = app.buttons["Archive"].firstMatch
         if !archive.isHittable {
             let more = app.buttons["More"].firstMatch
