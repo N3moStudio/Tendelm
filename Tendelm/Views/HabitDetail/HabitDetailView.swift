@@ -60,6 +60,7 @@ struct HabitDetailView: View {
     @State private var showingLogSheet = false
     @State private var showingScoreInfo = false
     @State private var editingDay: Date? = nil
+    @State private var retainedDayNotes: [DayEditPopover.DraftKey: String] = [:]
     /// The latest quick-log or popover step, for the haptic — one seam
     /// for both, so a popover step on today doesn't also tick through
     /// the quick-log control that displays the same value.
@@ -114,19 +115,27 @@ struct HabitDetailView: View {
                     selectedDay: isArchived ? .constant(nil) : $editingDay,
                     navigable: true,
                     popoverContent: { day in
+                        let key = DayEditPopover.DraftKey(habitID: habit.id, day: calendar.startOfDay(for: day))
                         DayEditPopover(
                             habit: habit,
                             date: day,
                             currentValue: currentValue(on: day),
                             currentNote: currentNote(on: day),
-                            onToggle: { toggle(on: day) },
-                            onSetCounter: { value in setCounter(value, on: day) },
-                            onSetTimerSeconds: { seconds in setTimerSeconds(seconds, on: day) },
-                            onClear: { clear(on: day) },
-                            onNoteChanged: { note in setNote(note, on: day) },
+                            onToggle: { try toggle(on: day) },
+                            onSetCounter: { value in try setCounter(value, on: day) },
+                            onSetTimerSeconds: { seconds in try setTimerSeconds(seconds, on: day) },
+                            onClear: { try clear(on: day) },
+                            onNoteChanged: { note in try setNote(note, on: day) },
                             backdatesStart: habit.loggingBackdatesStart(
                                 on: day, completions: completions, calendar: calendar
-                            )
+                            ),
+                            retainedNoteDraft: Binding(
+                                get: { retainedDayNotes[key] },
+                                set: { retainedDayNotes[key] = $0 }
+                            ),
+                            onNoteSaveFailureOnDismiss: {
+                                mutationError = String(localized: "Your change wasn’t saved. Try again.")
+                            }
                         )
                         .presentationCompactAdaptation(.popover)
                     }
@@ -185,6 +194,11 @@ struct HabitDetailView: View {
                         .accessibilityIdentifier(AccessibilityID.HabitDetail.deleteButton)
                 }
             }
+        }
+        .sheet(isPresented: $showingScoreInfo) {
+            ScoreExplanationSheet()
+                .presentationDetents([.medium])
+                .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showingEdit) {
             if let record {
@@ -344,32 +358,32 @@ struct HabitDetailView: View {
     /// and hands the editor's `Change` to the haptic.
     private var dayEditor: DayCompletionEditor { DayCompletionEditor(calendar: calendar) }
 
-    private func toggle(on day: Date) {
-        guard let record else { return }
-        let change = dayEditor.toggle(for: record, on: day, in: modelContext)
+    private func toggle(on day: Date) throws {
+        guard let record else { throw DayCompletionEditor.EditError.habitUnavailable }
+        let change = try dayEditor.toggle(for: record, on: day, in: modelContext)
         recordQuickLog(from: change.before, to: change.after)
     }
 
-    private func setCounter(_ value: Double, on day: Date) {
-        guard let record else { return }
-        let change = dayEditor.setCounter(value, for: record, on: day, in: modelContext)
+    private func setCounter(_ value: Double, on day: Date) throws {
+        guard let record else { throw DayCompletionEditor.EditError.habitUnavailable }
+        let change = try dayEditor.setCounter(value, for: record, on: day, in: modelContext)
         recordQuickLog(from: change.before, to: change.after)
     }
 
-    private func setTimerSeconds(_ seconds: TimeInterval, on day: Date) {
-        guard let record else { return }
-        let change = dayEditor.setTimerSeconds(seconds, for: record, on: day, in: modelContext)
+    private func setTimerSeconds(_ seconds: TimeInterval, on day: Date) throws {
+        guard let record else { throw DayCompletionEditor.EditError.habitUnavailable }
+        let change = try dayEditor.setTimerSeconds(seconds, for: record, on: day, in: modelContext)
         recordQuickLog(from: change.before, to: change.after)
     }
 
-    private func setNote(_ note: String?, on day: Date) {
-        guard let record else { return }
-        dayEditor.setNote(note, for: record, on: day, in: modelContext)
+    private func setNote(_ note: String?, on day: Date) throws {
+        guard let record else { throw DayCompletionEditor.EditError.habitUnavailable }
+        try dayEditor.setNote(note, for: record, on: day, in: modelContext)
     }
 
-    private func clear(on day: Date) {
-        guard let record else { return }
-        let change = dayEditor.clear(for: record, on: day, in: modelContext)
+    private func clear(on day: Date) throws {
+        guard let record else { throw DayCompletionEditor.EditError.habitUnavailable }
+        let change = try dayEditor.clear(for: record, on: day, in: modelContext)
         recordQuickLog(from: change.before, to: change.after)
     }
 
@@ -387,11 +401,9 @@ struct HabitDetailView: View {
 
     /// Delete from a History row's long-press menu.
     private func deleteCompletion(_ snapshot: Completion) {
-        guard let existing = completionRecord(for: snapshot) else { return }
+        guard let record, let existing = completionRecord(for: snapshot) else { return }
         do {
-            try CompletionLogger.saveChanges(in: modelContext) {
-                CompletionLogger(calendar: calendar).delete(existing, in: modelContext)
-            }
+            try CompletionLogger(calendar: calendar).deleteAndSave(existing, for: record, in: modelContext)
         } catch {
             mutationError = String(localized: "Your change wasn’t saved. Try again.")
         }
@@ -401,7 +413,7 @@ struct HabitDetailView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(habit.name)
                 .kadoDisplay(size: 34)
-            HStack(spacing: 12) {
+            adaptiveRow {
                 Label(frequencyLabel, systemImage: frequencyIcon)
                 Label(typeLabel, systemImage: typeIcon)
             }
@@ -430,13 +442,25 @@ struct HabitDetailView: View {
     }
 
     private var metricsRow: some View {
-        HStack(spacing: 12) {
+        adaptiveRow {
             scoreCard
             metricCard(
                 title: String(localized: "Streak"),
                 value: String(localized: "\(currentStreak) / best \(bestStreak)"),
                 systemImage: "flame.fill"
             )
+        }
+    }
+
+    @ViewBuilder
+    private func adaptiveRow<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 12, content: content)
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12, content: content)
+                VStack(alignment: .leading, spacing: 12, content: content)
+            }
         }
     }
 
@@ -468,11 +492,6 @@ struct HabitDetailView: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier(AccessibilityID.HabitDetail.scoreCard)
         .accessibilityHint(Text("Shows how the score is calculated."))
-        .sheet(isPresented: $showingScoreInfo) {
-            ScoreExplanationSheet()
-                .presentationDetents([.medium])
-                .presentationDragIndicator(.visible)
-        }
     }
 
     private func metricCard(title: String, value: String, systemImage: String) -> some View {
@@ -489,7 +508,8 @@ struct HabitDetailView: View {
                 // line, except at accessibility sizes, where shrinking
                 // enough to fit would undo the size the user asked for.
                 .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-                .minimumScaleFactor(0.7)
+                .minimumScaleFactor(dynamicTypeSize.isAccessibilitySize ? 1 : 0.7)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding()

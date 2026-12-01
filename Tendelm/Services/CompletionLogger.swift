@@ -22,7 +22,7 @@ struct CompletionLogger {
         _ step: Step, for habit: HabitRecord, on date: Date, in context: ModelContext
     ) throws -> (before: Double, after: Double) {
         let before = value(for: habit, on: date)
-        return try Self.saveChanges(in: context) {
+        return try saveChanges(for: habit, on: date, in: context) {
             switch step {
             case .increment:
                 incrementCounter(for: habit, on: date, in: context)
@@ -37,19 +37,47 @@ struct CompletionLogger {
         }
     }
 
-    /// Checkpoint any pending edits before mutating, so rollback only
-    /// affects this log change. Keep the live records from the view's query.
+    /// Saves one day's edit while keeping the same live records from the view's query.
     @discardableResult
-    static func saveChanges<Result>(
-        in context: ModelContext,
+    func saveChanges<Result>(
+        for habit: HabitRecord, on date: Date, in context: ModelContext,
         saveContext: (ModelContext) throws -> Void = { try $0.save() },
         _ mutate: () -> Result
     ) throws -> Result {
+        try Self.saveChanges(
+            for: habit, completion: todayCompletion(for: habit, on: date), in: context,
+            saveContext: saveContext, mutate
+        )
+    }
+
+    @discardableResult
+    private static func saveChanges<Result>(
+        for habit: HabitRecord, completion: CompletionRecord?, in context: ModelContext,
+        saveContext: (ModelContext) throws -> Void = { try $0.save() },
+        _ mutate: () -> Result
+    ) throws -> Result {
+        // Checkpoint pending edits before opening the scope for this log.
         if context.hasChanges { try saveContext(context) }
+        let completions = habit.completions
+        let originalValue = completion?.value
+        let originalDate = completion?.date
+        let originalNote = completion?.note
         let result = mutate()
+
         do {
             if context.hasChanges { try saveContext(context) }
         } catch {
+            // SwiftData restores the store but can leave stale values and a newly
+            // inserted record in a materialized relationship. Restore those live
+            // objects before rolling back the context's pending changes.
+            if let completion, !completion.isDeleted, let originalValue, let originalDate {
+                if completion.value != originalValue { completion.value = originalValue }
+                if completion.date != originalDate { completion.date = originalDate }
+                if completion.note != originalNote { completion.note = originalNote }
+            }
+            if habit.completions != completions {
+                habit.completions = completions
+            }
             context.rollback()
             throw error
         }
@@ -186,6 +214,13 @@ struct CompletionLogger {
     /// addresses a record by identity rather than by day.
     func delete(_ completion: CompletionRecord, in context: ModelContext) {
         context.delete(completion)
+    }
+
+    /// History deletes by record identity, including when a day has duplicate records.
+    func deleteAndSave(_ completion: CompletionRecord, for habit: HabitRecord, in context: ModelContext) throws {
+        try Self.saveChanges(for: habit, completion: completion, in: context) {
+            delete(completion, in: context)
+        }
     }
 
     private func todayCompletion(for habit: HabitRecord, on date: Date) -> CompletionRecord? {

@@ -13,6 +13,7 @@ on:
       - 'Tendelm.xcodeproj/**'
       - 'Packages/**'
       - 'Scripts/check-settings.sh'
+      - 'Scripts/simulator-regression.py'
       - '.github/workflows/simulator-regression.yml'
 permissions:
   contents: read
@@ -21,48 +22,92 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  release-checks:
-    name: Unit, iPhone and iPad release checks
+  simulator-products:
+    name: Build simulator test products
     runs-on: macos-26-intel
-    timeout-minutes: 90
+    timeout-minutes: 40
+    outputs:
+      phone_matrix: ${{ steps.prepare.outputs.phone_matrix }}
     steps:
       - uses: actions/checkout@v4
       - run: sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
-      - run: bash Scripts/check-settings.sh
+      - name: Build and plan test shards
+        id: prepare
+        run: python3 Scripts/simulator-regression.py prepare "$RUNNER_TEMP/DerivedData" "$RUNNER_TEMP/preparation"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: simulator-test-products
+          path: ${{ runner.temp }}/preparation/simulator-products.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: release-test-evidence
-          include-hidden-files: true
+          name: simulator-test-plan
           path: |
-            .settings-check-*/*.json
-            .settings-check-*/*.log
-            .settings-check-*/attachments/**/*
+            ${{ runner.temp }}/preparation/*.json
+            ${{ runner.temp }}/preparation/*.log
+            ${{ runner.temp }}/preparation/*.txt
           retention-days: 7
 
   app-journeys:
-    name: iPhone user journeys
+    name: iPhone user journeys (${{ matrix.name }})
+    needs: simulator-products
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.simulator-products.outputs.phone_matrix) }}
     runs-on: macos-26-intel
-    timeout-minutes: 120
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - run: sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
-      - name: Run app UI tests and preserve XCTest results
+      - uses: actions/download-artifact@v4
+        with:
+          name: simulator-test-products
+          path: ${{ runner.temp }}/simulator-products
+      - name: Run a serial journey shard
+        env:
+          SHARD: ${{ matrix.name }}
         run: |
           set -euo pipefail
-          make sim
-          xcodebuild test -project Tendelm.xcodeproj -scheme Tendelm \
-            -destination "platform=iOS Simulator,name=Tendelm $(basename "$PWD")" \
-            -resultBundlePath "$RUNNER_TEMP/Journeys.xcresult" \
-            -parallel-testing-enabled YES -maximum-parallel-testing-workers 2 \
-            -only-testing:TendelmUITests -skip-testing:TendelmUITests/ScreenshotTests \
-            -skip-testing:TendelmUITests/HomeScreenWidgetTests \
-            -test-timeouts-enabled YES -maximum-test-execution-time-allowance 420
+          tar -xzf "$RUNNER_TEMP/simulator-products/simulator-products.tar.gz" -C "$RUNNER_TEMP/simulator-products"
+          python3 Scripts/simulator-regression.py "$SHARD" "$RUNNER_TEMP/simulator-products" "$RUNNER_TEMP/evidence"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: app-journey-results
-          path: ${{ runner.temp }}/Journeys.xcresult
+          name: app-journey-results-${{ matrix.name }}
+          path: ${{ runner.temp }}/evidence
+          retention-days: 7
+
+  release-checks:
+    name: Simulator release checks (${{ matrix.name }})
+    needs: simulator-products
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [unit, ipad]
+    runs-on: macos-26-intel
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
+      - uses: actions/download-artifact@v4
+        with:
+          name: simulator-test-products
+          path: ${{ runner.temp }}/simulator-products
+      - name: Run unit tests or iPad journeys
+        env:
+          SHARD: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          tar -xzf "$RUNNER_TEMP/simulator-products/simulator-products.tar.gz" -C "$RUNNER_TEMP/simulator-products"
+          python3 Scripts/simulator-regression.py "$SHARD" "$RUNNER_TEMP/simulator-products" "$RUNNER_TEMP/evidence"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-test-evidence-${{ matrix.name }}
+          path: ${{ runner.temp }}/evidence
           retention-days: 7
 
   ipa:

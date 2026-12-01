@@ -137,11 +137,21 @@ final class PersonalEditionTests: TendelmUITestCase {
         XCTAssertTrue(reset.waitForExistence(timeout: 5))
         XCTAssertFalse(reset.isEnabled)
         XCTAssertTrue(app.staticTexts["timeSince.scheduled"].exists)
+        XCTAssertTrue(app.staticTexts["Scheduled start"].exists)
         let starts = expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: reset)
         wait(for: [starts], timeout: 30)
         XCTAssertFalse(app.staticTexts["timeSince.scheduled"].exists)
+        let sinceStart = app.staticTexts["Time since start"]
+        let sinceReset = app.staticTexts["Time since last reset"]
+        XCTAssertTrue(sinceStart.exists)
+        XCTAssertFalse(sinceReset.exists)
         reset.tap()
-        XCTAssertTrue(app.buttons["timeSince.undo"].waitForExistence(timeout: 5))
+        let undo = app.buttons["timeSince.undo"]
+        XCTAssertTrue(sinceReset.waitForExistence(timeout: 5))
+        XCTAssertTrue(undo.exists)
+        undo.tap()
+        XCTAssertTrue(sinceStart.waitForExistence(timeout: 5))
+        XCTAssertFalse(sinceReset.exists)
     }
 
     @MainActor

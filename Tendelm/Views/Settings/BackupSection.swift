@@ -20,7 +20,10 @@ struct BackupSettingsContainer<Content: View>: View {
 
     @AppStorage("lastExportAt") private var lastExportAt: Double = 0
 
-    @State private var isShowingImporter = false
+    @State private var pickedFile: URL?
+    @State private var importTask: Task<Void, Never>?
+    @State private var importRequest: UUID?
+    private var isShowingImporter: Bool { presentedSheet?.id == "files" || importRequest != nil }
     @State private var isExporting = false
     @State private var exportTask: Task<Void, Never>?
     @State private var shareError: String?
@@ -35,15 +38,20 @@ struct BackupSettingsContainer<Content: View>: View {
     var body: some View {
         // This is one fixed section; erasure lets the caller compose its Form.
         content(AnyView(section))
-        .onDisappear { exportTask?.cancel() }
-        .fileImporter(
-            isPresented: $isShowingImporter,
-            allowedContentTypes: [.json, .commaSeparatedText]
-        ) { result in
-            handleFileImport(result)
+        .onDisappear {
+            exportTask?.cancel()
+            importTask?.cancel()
+            importRequest = nil
+            pickedFile = nil
         }
         .sheet(item: $presentedSheet, onDismiss: finishSheet) { sheet in
             switch sheet {
+            case .files:
+                NativeFilesPicker(onPick: { url in
+                    pickedFile = url
+                    presentedSheet = nil
+                }, onCancel: { presentedSheet = nil })
+                .ignoresSafeArea()
             case .helper(let site):
                 ImportHelperBrowser(site: site)
             case .share(let url):
@@ -88,7 +96,7 @@ struct BackupSettingsContainer<Content: View>: View {
     private var section: some View {
         Group {
             Section {
-                Button { isShowingImporter = true } label: {
+                Button { presentedSheet = .files } label: {
                     SettingsRow(title: "Choose backup file", symbol: "doc")
                 }
                 .disabled(isExporting || presentedSheet != nil || isShowingImporter)
@@ -121,7 +129,7 @@ struct BackupSettingsContainer<Content: View>: View {
                     Button("JSON", systemImage: "curlybraces") { performExport(format: .json) }
                     Button("CSV", systemImage: "tablecells") { performExport(format: .csv) }
                 } label: { SettingsRow(title: "Export backup", symbol: "square.and.arrow.up") }
-                    .disabled(isExporting || presentedSheet != nil)
+                    .disabled(isExporting || presentedSheet != nil || isShowingImporter)
                     .accessibilityIdentifier("backup.export")
                 if isExporting { TendelmProgressLabel(title: "Preparing backup…") }
                 if lastExportAt > 0 {
@@ -182,6 +190,10 @@ struct BackupSettingsContainer<Content: View>: View {
     }
 
     private func finishSheet() {
+        if let url = pickedFile {
+            pickedFile = nil
+            readBackup(url)
+        }
         if let error = shareError {
             presentedAlert = .exportFailed(error)
             shareError = nil
@@ -225,28 +237,21 @@ struct BackupSettingsContainer<Content: View>: View {
         catch { presentedAlert = .importFailed(.readFailed) }
     }
 
-    private func handleFileImport(_ result: Result<URL, Error>) {
-        switch result {
-        case .failure:
-            presentedAlert = .importFailed(.readFailed)
-        case .success(let url):
-            let didStartAccess = url.startAccessingSecurityScopedResource()
-            defer { if didStartAccess { url.stopAccessingSecurityScopedResource() } }
-
-            let data: Data
+    private func readBackup(_ url: URL) {
+        importTask?.cancel()
+        let request = UUID()
+        importRequest = request
+        importTask = Task {
+            defer { if importRequest == request { importRequest = nil } }
             do {
-                data = try Data(contentsOf: url)
+                let data = try await ImportFileReader.read(url, maximumBytes: 32 * 1024 * 1024)
+                try Task.checkCancellation()
+                guard request == importRequest else { return }
+                prepareImport(data, format: BackupFormat.sniff(data))
             } catch {
+                guard !Task.isCancelled, importRequest == request else { return }
                 presentedAlert = .importFailed(.readFailed)
-                return
             }
-
-            // The extension is a hint — some file providers rename on
-            // export — so fall back to sniffing the contents.
-            let format = BackupFormat.detect(pathExtension: url.pathExtension)
-                ?? BackupFormat.sniff(data)
-
-            prepareImport(data, format: format)
         }
     }
 
@@ -291,6 +296,9 @@ private struct ImportConfirmSheet: View {
                 }
                 if summary.totalTrackers > 0 {
                     Section {
+                        if summary.updatedTrackers > 0 {
+                            Text("Matching trackers use the backup’s reset history. Resets missing from the backup will be removed from those trackers.")
+                        }
                         labelRow(title: "Time since", total: summary.totalTrackers, new: summary.newTrackers, updated: summary.updatedTrackers)
                     }
                 }
@@ -315,7 +323,7 @@ private struct ImportConfirmSheet: View {
         HStack {
             Text(title)
             Spacer()
-            Text("\(total) (\(new) new, \(updated) updated)")
+            Text("\(total) (\(new) new, \(updated) matching)")
                 .foregroundStyle(Color.kadoForegroundSecondary)
                 .monospacedDigit()
         }
@@ -326,12 +334,14 @@ private struct ImportConfirmSheet: View {
 
 /// Every sheet this section can present, in one slot.
 private enum PresentedSheet: Identifiable {
+    case files
     case helper(ImportHelperSite)
     case share(URL)
     case confirmImport(document: BackupDocument, summary: ImportSummary)
 
     var id: String {
         switch self {
+        case .files: return "files"
         case .helper(let site): return "helper-\(site.rawValue)"
         case .share(let url): return "share-\(url.absoluteString)"
         case .confirmImport: return "confirmImport"

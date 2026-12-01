@@ -126,9 +126,10 @@ struct CounterLogSheet: View {
     private func save() {
         guard let value else { return }
         let instant = dayBoundary.loggingInstant(for: .now, on: today)
+        let logger = CompletionLogger(calendar: calendar)
         do {
-            try CompletionLogger.saveChanges(in: modelContext) {
-                CompletionLogger(calendar: calendar).setCounter(
+            try logger.saveChanges(for: habit, on: instant, in: modelContext) {
+                logger.setCounter(
                     for: habit, on: instant, to: Double(value), in: modelContext
                 )
             }

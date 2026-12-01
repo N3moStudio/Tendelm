@@ -127,12 +127,12 @@ struct ExternalImportView: View {
         .navigationTitle("Import history")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $helper) { ImportHelperBrowser(site: $0) }
-        .fileImporter(isPresented: $showsPicker, allowedContentTypes: [.commaSeparatedText, .plainText, .json]) { result in
-            switch result {
-            case .success(let url): load(url)
-            case .failure(let error):
-                if (error as NSError).code != NSUserCancelledError { showError(error) }
-            }
+        .sheet(isPresented: $showsPicker) {
+            NativeFilesPicker(onPick: { url in
+                showsPicker = false
+                load(url)
+            }, onCancel: { showsPicker = false })
+            .ignoresSafeArea()
         }
         .alert(messageTitle, isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
             Button("OK", role: .cancel) {}
@@ -161,7 +161,6 @@ struct ExternalImportView: View {
 
     private func load(_ url: URL) {
         readTask?.cancel()
-        clearPreview()
         isReading = true
         readTask = Task {
             defer { isReading = false }
@@ -192,6 +191,7 @@ struct ExternalImportView: View {
         let parsed = try await ExternalImportFileReader.parse(data, dateOrder: order, calendar: calendar)
         try Task.checkCancellation()
         let preview = try ExternalHabitImporter().summary(for: parsed, in: context, calendar: calendar)
+        needsDateOrder = false
         document = parsed
         summary = preview
         pendingData = nil

@@ -96,6 +96,6 @@ version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/I
 mkdir -p "$out/Payload"
 cp -R "$app" "$out/Payload/"
 (cd "$out" && zip -qr "Tendelm-$version.ipa" Payload)
-python3 Scripts/verify-personal-ipa.py "$out/Tendelm-$version.ipa" > "$out/package-inspection.json"
+python3 Scripts/verify-personal-ipa.py "$out/Tendelm-$version.ipa" | tee "$out/package-inspection.json"
 echo "IPA: $out/Tendelm-$version.ipa"
 echo "Device build and package verification passed. Simulator results are reported separately."

@@ -18,7 +18,7 @@ def inspect(path: Path) -> dict:
         assert info["CFBundleIdentifier"] == "com.n3mostudio.tendelm"
         assert info["CFBundleDisplayName"] == "Tendelm"
         assert info["CFBundleShortVersionString"] == "1.0.13", "Expected Tendelm 1.0.13"
-        assert info["CFBundleVersion"] == "14", "Expected Tendelm build 14"
+        assert info["CFBundleVersion"] == "15", "Expected Tendelm build 15"
         assert info["CFBundleSupportedPlatforms"] == ["iPhoneOS"]
         assert set(info["UIDeviceFamily"]) == {1, 2}
         assert not any(".xctest/" in n or "embedded.mobileprovision" in n for n in names)

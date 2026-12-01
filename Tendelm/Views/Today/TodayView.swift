@@ -310,8 +310,7 @@ struct TodayView: View {
                 }
                 if !due.isEmpty {
                     Section {
-                        ForEach(due) { row($0, isSelected: $0.id == selected) }
-
+                        rows(in: due, selected: selected)
                     } header: {
                         Text("Scheduled")
                             .foregroundStyle(Color.kadoForegroundSecondary)
@@ -319,8 +318,7 @@ struct TodayView: View {
                 }
                 if !other.isEmpty {
                     Section {
-                        ForEach(other) { row($0, isSelected: $0.id == selected) }
-
+                        rows(in: other, selected: selected)
                     } header: {
                         Text("Not scheduled today")
                             .foregroundStyle(Color.kadoForegroundSecondary)
@@ -363,8 +361,15 @@ struct TodayView: View {
         }
     }
 
+    private func rows(in section: [TodayRow], selected: UUID?) -> some View {
+        let sectionIDs = section.map(\.id)
+        return ForEach(Array(section.enumerated()), id: \.element.id) { index, item in
+            row(item, isSelected: item.id == selected, sectionIDs: sectionIDs, index: index)
+        }
+    }
+
     @ViewBuilder
-    private func row(_ item: TodayRow, isSelected: Bool) -> some View {
+    private func row(_ item: TodayRow, isSelected: Bool, sectionIDs: [UUID], index: Int) -> some View {
         let state = HabitRowState.resolve(
             habit: item.habit,
             completions: item.completions,
@@ -393,8 +398,6 @@ struct TodayView: View {
             onArchive: { confirmingArchiveOf = item.id },
             onDelete: { moveToRecentlyDeleted(item.id) }
         )
-        let section = sections.due.contains(where: { $0.id == item.id }) ? sections.due : sections.other
-        let index = section.firstIndex(where: { $0.id == item.id }) ?? 0
         ZStack(alignment: .topTrailing) {
             Group {
                 if usesSplitLayout {
@@ -405,11 +408,11 @@ struct TodayView: View {
             }
             ReorderGrip(name: item.habit.name, identifier: "reorder.habit.\(item.id)",
                 id: item.id,
-                begin: { reorder.begin(item.id, among: section.map(\.id), reduceMotion: reduceMotion) },
+                begin: { reorder.begin(item.id, among: sectionIDs, reduceMotion: reduceMotion) },
                 session: reorder,
                 commit: saveHabitOrder,
-                moveUp: index > 0 ? { moveHabits(section, from: IndexSet(integer: index), to: index - 1) } : nil,
-                moveDown: index + 1 < section.count ? { moveHabits(section, from: IndexSet(integer: index), to: index + 2) } : nil)
+                moveUp: index > 0 ? { moveHabits(sectionIDs, from: IndexSet(integer: index), to: index - 1) } : nil,
+                moveDown: index + 1 < sectionIDs.count ? { moveHabits(sectionIDs, from: IndexSet(integer: index), to: index + 2) } : nil)
                 .padding(.vertical, todayLayout == "cards" ? 8 : 0)
         }
         // A custom row fill replaces the system's selection highlight,
@@ -529,11 +532,10 @@ struct TodayView: View {
         dayBoundary.loggingInstant(for: .now, on: today)
     }
 
-    private func moveHabits(_ section: [TodayRow], from source: IndexSet, to destination: Int) {
-        var reordered = section
+    private func moveHabits(_ sectionIDs: [UUID], from source: IndexSet, to destination: Int) {
+        var reordered = sectionIDs
         reordered.move(fromOffsets: source, toOffset: destination)
-
-        _ = saveHabitOrder(reordered.map(\.id))
+        _ = saveHabitOrder(reordered)
     }
 
     private func saveHabitOrder(_ ids: [UUID]) -> Bool {
@@ -549,7 +551,7 @@ struct TodayView: View {
         guard let record = record(for: habitID) else { return }
         let instant = loggingInstant
         do {
-            try CompletionLogger.saveChanges(in: modelContext) {
+            try CompletionLogger(calendar: calendar).saveChanges(for: record, on: instant, in: modelContext) {
                 CompletionToggler(calendar: calendar)
                     .toggleToday(for: record, on: instant, in: modelContext)
             }

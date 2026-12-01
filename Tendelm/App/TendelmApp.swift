@@ -60,7 +60,10 @@ struct TendelmApp: App {
     @ViewBuilder
     private var rootView: some View {
         #if DEBUG
-        if UITestSupport.showsWidgetGallery {
+        if UITestSupport.isRunningUITests,
+           ProcessInfo.processInfo.arguments.contains("-uiTestExportFilesFixtures") {
+            NativeFilesFixtureView()
+        } else if UITestSupport.showsWidgetGallery {
             WidgetGalleryView()
         } else {
             ContentView()
