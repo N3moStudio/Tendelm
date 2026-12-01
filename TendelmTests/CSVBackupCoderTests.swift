@@ -124,6 +124,17 @@ struct CSVBackupCoderTests {
         #expect(restored.first?.name == "Read, then write")
     }
 
+    @Test("Backup keeps combining marks beside CSV commas and quotes")
+    func combiningMarksRoundTrip() throws {
+        let name = "\u{0301} Cafe\u{0301}"
+        let note = "\u{0301}first,\"\u{0301}quoted\"\r\nsecond\nlast\r"
+        let completion = CompletionBackup(id: completionID, date: completedAt, note: note)
+        let restored = try #require(roundTrip([habit(name: name, completions: [completion])]).first)
+        let restoredNote = try #require(restored.completions.first?.note)
+        #expect(restored.name.utf8.elementsEqual(name.utf8))
+        #expect(restoredNote.utf8.elementsEqual(note.utf8))
+    }
+
     @Test("Multiple habits and completions keep their order")
     func multipleHabits() throws {
         let first = CompletionBackup(id: completionID, date: completedAt, value: 1, note: nil)

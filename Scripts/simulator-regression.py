@@ -11,6 +11,9 @@ import sys
 
 
 UI_TARGET = "TendelmUITests"
+# 857 tests in the previous full run, plus seven regression cases. Count the
+# expected Observation failure as a recorded test and allow new tests to run.
+MINIMUM_UNIT_TESTS = 864
 EXCLUDED = {"ScreenshotTests", "HomeScreenWidgetTests"}
 PHONE_CLASSES = {
     "appearance-light": {
@@ -72,30 +75,23 @@ def simulator_destination(device, evidence):
     return name
 
 
-def configure_system_services(root, evidence, name, dark, files):
-    if not dark and not files:
-        return
-    # Xcode boots the simulator without the raw simctl bootstatus gate.
-    # This small, known suite leaves it running for system configuration.
-    run(
-        *test_command(root, name), "-only-testing:TendelmTests/AppPaletteTests",
-        "-resultBundlePath", str(evidence / "Warmup.xcresult"),
-        "-collect-test-diagnostics", "never", timeout=960, log=evidence / "warmup.log",
-    )
-    inventory = run("xcrun", "simctl", "list", "devices", "booted", "-j", timeout=90)
-    (evidence / "booted-devices.json").write_text(inventory)
+def configure_dark_appearance(evidence, name):
+    inventory = run("xcrun", "simctl", "list", "devices", "available", "-j", timeout=90)
+    (evidence / "dark-mode-device-inventory.json").write_text(inventory)
     devices = json.loads(inventory)["devices"]
     simulator = next((item for items in devices.values() for item in items if item["name"] == name), None)
     if simulator is None:
-        raise RuntimeError(f"Xcode did not leave the dedicated simulator '{name}' running.")
+        raise RuntimeError(f"Could not resolve the dedicated simulator '{name}'.")
     udid = simulator["udid"]
-    if dark:
-        run("xcrun", "simctl", "ui", udid, "appearance", "dark", timeout=90)
-    if files:
-        run("xcrun", "simctl", "launch", udid, "com.apple.DocumentsApp",
-            timeout=90, log=evidence / "files-launch.log")
-        container = run("xcrun", "simctl", "get_app_container", udid, "com.apple.DocumentsApp", "data", timeout=90)
-        (evidence / "files-container.txt").write_text(container)
+    if simulator["state"] == "Shutdown":
+        run("xcrun", "simctl", "boot", udid, timeout=150, log=evidence / "dark-mode-boot.log")
+    run("xcrun", "simctl", "bootstatus", udid, timeout=600, log=evidence / "dark-mode-bootstatus.log")
+    run("xcrun", "simctl", "ui", udid, "appearance", "dark", timeout=120)
+    appearance = run("xcrun", "simctl", "ui", udid, "appearance", timeout=120)
+    (evidence / "dark-mode-appearance.txt").write_text(appearance)
+    if appearance.strip().lower() != "dark":
+        raise RuntimeError(f"The dedicated simulator did not enter Dark appearance: {appearance.strip()}")
+
 
 def xctestrun(root):
     files = list((root / "Products").glob("*.xctestrun"))
@@ -217,7 +213,9 @@ def write_summary(evidence, result, lane, expected):
     (evidence / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     items = (f"**{lane}** � {summary['passedTests']} passed, {summary['failedTests']} failed, "
              f"{summary['skippedTests']} skipped, {summary['totalTestCount']} recorded")
-    if expected is not None:
+    if lane == "unit":
+        items += f" (minimum {MINIMUM_UNIT_TESTS})"
+    elif expected is not None:
         items += f" of {expected} planned"
     print(items)
     for failure in summary.get("testFailures", []):
@@ -227,6 +225,8 @@ def write_summary(evidence, result, lane, expected):
             print(items, file=output)
     if summary["failedTests"] or not summary["totalTestCount"]:
         raise RuntimeError("The test run failed or recorded no tests.")
+    if lane == "unit" and (summary["totalTestCount"] < MINIMUM_UNIT_TESTS or summary["skippedTests"]):
+        raise RuntimeError(f"The unit result must record at least {MINIMUM_UNIT_TESTS} tests without skips.")
     if expected is not None and (summary["totalTestCount"] != expected or summary["skippedTests"]):
         raise RuntimeError("The UI result does not account for every planned journey.")
 
@@ -241,8 +241,9 @@ def test(root, evidence, lane):
         expected = len(selected)
     (evidence / "selected-tests.txt").write_text("\n".join(selected) + "\n")
     name = simulator_destination("iPad" if lane == "ipad" else "iPhone", evidence)
-    files = any("FilesImport" in test.split("/")[1] for test in selected if "/" in test)
-    configure_system_services(root, evidence, name, dark=lane == "appearance-dark", files=files)
+    # The native Files XCTest suite starts and waits for Apple's real Files app itself.
+    if lane == "appearance-dark":
+        configure_dark_appearance(evidence, name)
     result = evidence / "Tests.xcresult"
     failure = None
     try:

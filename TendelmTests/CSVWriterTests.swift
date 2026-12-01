@@ -25,6 +25,16 @@ struct CSVWriterTests {
         #expect(CSVWriter.write([["say \"hi\""]]) == "\"say \"\"hi\"\"\"\n")
     }
 
+    @Test("A combining mark can't hide a literal comma or double quote from escaping")
+    func escapesSyntaxBeforeCombiningMarks() throws {
+        let row = ["comma,\u{0301}mark", "quote\"\u{0301}mark", ""]
+        let csv = CSVWriter.write([row])
+        let expected = "\"comma,\u{0301}mark\",\"quote\"\"\u{0301}mark\",\n"
+        #expect(csv.utf8.elementsEqual(expected.utf8))
+        let restored = try #require(CSVReader.parse(csv).first)
+        #expect(restored.map { Array($0.utf8) } == row.map { Array($0.utf8) })
+    }
+
     @Test("Field containing a newline is quoted")
     func newlineIsQuoted() {
         #expect(CSVWriter.write([["line one\nline two"]]) == "\"line one\nline two\"\n")
