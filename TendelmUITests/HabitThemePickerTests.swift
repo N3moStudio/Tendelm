@@ -44,6 +44,9 @@ final class HabitThemePickerTests: TendelmUITestCase {
         wait(for: [selected], timeout: 5)
         XCTAssertFalse(kado.isSelected, "Choosing Muted should deselect Tendelm.")
 
+        tapTab(.overview, in: app)
+        XCTAssertTrue(app.navigationBars["Overview"].waitForExistence(timeout: 10),
+                      "Overview should open after changing habit colors.")
         tapTab(.today, in: app)
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         let after = try badgePixels(for: row)

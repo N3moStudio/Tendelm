@@ -64,7 +64,9 @@ final class SettingsPresentationUITests: TendelmUITestCase {
     func testRetiredPaletteOpensAsTendelmWithoutExtraChoices() {
         let app = launchApp(habitTheme: "vivid")
         openSettingsPage(AccessibilityID.Settings.appearanceRow, in: app)
-        XCTAssertTrue(app.buttons[AccessibilityID.Settings.habitThemeRow("kado")].firstMatch.isSelected)
+        let tendelm = app.buttons[AccessibilityID.Settings.habitThemeRow("kado")].firstMatch
+        scrollTo(tendelm, in: app)
+        XCTAssertTrue(tendelm.isSelected)
         XCTAssertFalse(app.buttons[AccessibilityID.Settings.habitThemeRow("vivid")].exists)
         XCTAssertFalse(app.buttons[AccessibilityID.Settings.habitThemeRow("classic")].exists)
     }

@@ -49,29 +49,44 @@ def run(*command, timeout, log=None):
 
 
 def boot_simulator(device, appearance, evidence):
-    inventory = run("xcrun", "simctl", "list", "devices", "available", "-j", timeout=60)
+    inventory = run("xcrun", "simctl", "list", "devices", "available", "-j", timeout=90)
     (evidence / "available-devices.json").write_text(inventory)
     runtimes = json.loads(inventory)["devices"]
-    preferred = ("16e", "17e", "17 Pro", "SE") if device == "iPhone" else ("Air", "Pro")
+    preferred = ("17 Pro", "16e", "17e", "SE") if device == "iPhone" else ("Air", "Pro")
     for runtime in sorted(runtimes, key=lambda name: tuple(map(int, re.findall(r"\d+", name))), reverse=True):
         if ".iOS-" not in runtime:
             continue
         devices = [candidate for candidate in runtimes[runtime] if candidate["name"].startswith(device)]
-        if not devices:
-            continue
-        simulator = next(
-            (candidate for name in preferred for candidate in devices if name in candidate["name"]),
-            devices[0],
-        )
-        (evidence / "destination.json").write_text(
-            json.dumps({"runtime": runtime, "appearance": appearance, **simulator}, indent=2) + "\n"
-        )
-        udid = simulator["udid"]
-        run("xcrun", "simctl", "bootstatus", udid, "-b", timeout=240, log=evidence / "boot.log")
-        run("xcrun", "simctl", "ui", udid, "appearance", appearance, timeout=60)
-        return udid
-    raise RuntimeError(f"No available {device} simulator.")
+        if devices:
+            break
+    else:
+        raise RuntimeError(f"No available {device} simulator.")
 
+    def rank(candidate):
+        return next((index for index, name in enumerate(preferred) if name in candidate["name"]), len(preferred))
+
+    models = dict.fromkeys(candidate["deviceTypeIdentifier"] for candidate in sorted(devices, key=rank))
+    last_error = None
+    for attempt, model in enumerate(list(models)[:2], start=1):
+        udid = run("xcrun", "simctl", "create", f"Tendelm CI {attempt}", model, runtime, timeout=120).strip()
+        (evidence / f"destination-{attempt}.json").write_text(
+            json.dumps({"runtime": runtime, "appearance": appearance, "model": model, "udid": udid}, indent=2) + "\n"
+        )
+        try:
+            run("xcrun", "simctl", "boot", udid, timeout=120, log=evidence / f"boot-{attempt}.log")
+            run("xcrun", "simctl", "bootstatus", udid, timeout=360, log=evidence / f"bootstatus-{attempt}.log")
+            run("xcrun", "simctl", "ui", udid, "appearance", appearance, timeout=60)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            last_error = error
+            print(f"{model} did not boot: {error}", file=sys.stderr, flush=True)
+            # Release only the failed simulator owned by this job before trying the other model.
+            try:
+                run("xcrun", "simctl", "shutdown", udid, timeout=60, log=evidence / f"shutdown-{attempt}.log")
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                pass
+        else:
+            return udid
+    raise RuntimeError(f"Could not boot a {device} simulator.") from last_error
 
 def xctestrun(root):
     files = list((root / "Products").glob("*.xctestrun"))
@@ -102,15 +117,37 @@ def shard_for(test_class, method):
     return "other"
 
 
-def plan_from_enumeration(text):
+def discover_ui_tests(source):
+    # Xcode's synchronized TendelmUITests group includes the Swift files under this directory.
+    # Plan from those declarations so preparing the matrix does not require a running simulator.
+    suite_pattern = re.compile(r"^(?:(?:final|public|open|internal)[ \t]+)*(?:class|extension)[ \t]+(\w+)[^{\n]*\{", re.M)
+    method_pattern = re.compile(r"^[ \t]*(?:(?:@MainActor|override|public|internal)[ \t]+)*func[ \t]+(test\w+)[ \t]*\(\s*\)", re.M)
+    identifiers = set()
+    for file in sorted(source.rglob("*.swift")):
+        text = file.read_text(encoding="utf-8")
+        suites = list(suite_pattern.finditer(text))
+        methods = list(method_pattern.finditer(text))
+        owned = set()
+        for index, suite in enumerate(suites):
+            end = suites[index + 1].start() if index + 1 < len(suites) else len(text)
+            for method in method_pattern.finditer(text, suite.end(), end):
+                identifier = f"{UI_TARGET}/{suite[1]}/{method[1]}"
+                if identifier in identifiers:
+                    raise RuntimeError(f"Duplicate UI test identifier in {file}: {identifier}")
+                identifiers.add(identifier)
+                owned.add(method.start())
+        if owned != {method.start() for method in methods}:
+            raise RuntimeError(f"A UI test declaration in {file} does not belong to an XCTest class.")
+    if not identifiers:
+        raise RuntimeError("The UI test target contains no XCTest methods.")
+    return identifiers
+
+
+def plan_from_identifiers(identifiers):
     expected = set()
     shards = {}
     excluded = {}
-    identifiers = re.findall(rf"\b{UI_TARGET}/\w+/test\w+(?:\(\))?", text)
-    if not identifiers:
-        raise RuntimeError("Xcode did not enumerate any UI test methods.")
     for identifier in identifiers:
-        identifier = identifier.removesuffix("()")
         _, test_class, method = identifier.split("/")
         if test_class in EXCLUDED:
             excluded.setdefault(test_class, set()).add(identifier)
@@ -139,22 +176,18 @@ def plan_from_enumeration(text):
 
 
 def prepare(root, evidence):
+    identifiers = discover_ui_tests(Path(UI_TARGET))
+    (evidence / "discovered-ui-tests.txt").write_text("\n".join(sorted(identifiers)) + "\n")
+    plan = plan_from_identifiers(identifiers)
+    (evidence / "test-plan.json").write_text(json.dumps(plan, indent=2) + "\n")
     run(
         "xcodebuild", "build-for-testing", "-project", "Tendelm.xcodeproj", "-scheme", "Tendelm",
         "-destination", "generic/platform=iOS Simulator", "-derivedDataPath", str(root),
         timeout=1200, log=evidence / "build.log",
     )
     root /= "Build"
-    udid = boot_simulator("iPhone", "light", evidence)
-    enumerated = evidence / "enumerated-ui-tests.txt"
-    run(
-        *test_command(root, udid), "-enumerate-tests", "-test-enumeration-style", "flat",
-        "-test-enumeration-format", "text", "-test-enumeration-output-path", str(enumerated),
-        f"-only-testing:{UI_TARGET}", timeout=600, log=evidence / "enumeration.log",
-    )
-    plan = plan_from_enumeration(enumerated.read_text())
+    xctestrun(root)
     (root / "test-plan.json").write_text(json.dumps(plan, indent=2) + "\n")
-    (evidence / "test-plan.json").write_text(json.dumps(plan, indent=2) + "\n")
     phones = [{"name": name} for name in plan["shards"] if name != "ipad"]
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
         output.write("phone_matrix=" + json.dumps({"include": phones}, separators=(",", ":")) + "\n")
@@ -203,17 +236,18 @@ def test(root, evidence, lane):
         "dark" if lane == "appearance-dark" else "light",
         evidence,
     )
-    if any("/NativeFilesImportUITests/" in test for test in selected):
+    if any("FilesImport" in test.split("/")[1] for test in selected if "/" in test):
         run("xcrun", "simctl", "launch", udid, "com.apple.DocumentsApp",
             timeout=90, log=evidence / "files-launch.log")
-        run("xcrun", "simctl", "terminate", udid, "com.apple.DocumentsApp",
-            timeout=60, log=evidence / "files-terminate.log")
+        files_container = run("xcrun", "simctl", "get_app_container", udid, "com.apple.DocumentsApp", "data", timeout=90)
+        (evidence / "files-container.txt").write_text(files_container)
     result = evidence / "Tests.xcresult"
     failure = None
     try:
         run(
             *test_command(root, udid), "-resultBundlePath", str(result), "-test-timeouts-enabled", "YES",
-            "-default-test-execution-time-allowance", "180", "-maximum-test-execution-time-allowance", "300",
+            "-default-test-execution-time-allowance", "300", "-maximum-test-execution-time-allowance", "420",
+            "-collect-test-diagnostics", "never",
             *(f"-only-testing:{test}" for test in selected), timeout=3300, log=evidence / "tests.log",
         )
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:

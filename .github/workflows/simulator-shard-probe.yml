@@ -1,40 +1,57 @@
-name: Simulator sharding preparation
+name: Probe simulator plan and dedicated boot
 on:
   push:
     branches: [qa/simulator-shard-probe]
 permissions:
   contents: read
-concurrency:
-  group: simulator-regression-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  simulator-products:
-    name: Build and enumerate simulator tests
+  plan:
+    name: Validate source test partition
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify all journeys and picker coverage
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import runpy
+
+          driver = runpy.run_path("Scripts/simulator-regression.py")
+          tests = driver["discover_ui_tests"](Path("TendelmUITests"))
+          native = "TendelmUITests/NativeFilesImportUITests/testExtensionlessReview"
+          plan = driver["plan_from_identifiers"](tests | {native})
+          assert len(tests) == 66
+          assert len(plan["excluded"]) == 2
+          assert plan["shards"]["native-files"] == [native] and native in plan["shards"]["ipad"]
+          for name, tests in plan["shards"].items():
+              print(name, len(tests))
+          PY
+  fresh-simulator:
+    name: Boot dedicated Intel simulators
     runs-on: macos-26-intel
-    timeout-minutes: 40
-    outputs:
-      phone_matrix: ${{ steps.prepare.outputs.phone_matrix }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - run: sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
-      - name: Build and plan test shards
-        id: prepare
-        run: python3 Scripts/simulator-regression.py prepare "$RUNNER_TEMP/DerivedData" "$RUNNER_TEMP/preparation"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: simulator-test-products
-          path: ${{ runner.temp }}/preparation/simulator-products.tar.gz
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 2
+      - name: Boot iPhone and iPad without XCTest clones
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          import runpy
+
+          driver = runpy.run_path("Scripts/simulator-regression.py")
+          for device in ("iPhone", "iPad"):
+              evidence = Path(os.environ["RUNNER_TEMP"]) / "probe-boot" / device
+              evidence.mkdir(parents=True)
+              udid = driver["boot_simulator"](device, "light", evidence)
+              print(f"{device} booted: {udid}")
+              driver["run"]("xcrun", "simctl", "shutdown", udid, timeout=90, log=evidence / "shutdown.log")
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: simulator-test-plan
-          path: |
-            ${{ runner.temp }}/preparation/*.json
-            ${{ runner.temp }}/preparation/*.log
-            ${{ runner.temp }}/preparation/*.txt
+          name: fresh-simulator-boot-evidence
+          path: ${{ runner.temp }}/probe-boot
           retention-days: 7
-
