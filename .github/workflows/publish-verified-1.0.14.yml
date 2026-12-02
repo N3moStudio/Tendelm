@@ -1,116 +1,34 @@
-name: Publish verified Tendelm 1.0.14
+name: Review released Tendelm screenshots
 on:
   push:
     branches: [ops/publish-v1.0.14]
-concurrency:
-  group: publish-tendelm-1-0-14
-  cancel-in-progress: false
 permissions:
-  actions: read
-  contents: write
-env:
-  GH_TOKEN: ${{ github.token }}
-  REPO: ${{ github.repository }}
+  contents: read
 jobs:
-  release:
+  preview:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 4
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Check the existing package and publish the tagged release
-        env:
-          TARGET: 704ed1dec3e684b6dc2b3a4eaff0f0e103d9e9cf
-          TAG: v1.0.14
-          IPA: Tendelm-1.0.14-build-20.ipa
-          DIGEST: e70a1d8e7bd22ce8ab0dcbb7aa77c0ccf8322fe3f616206c3eee25ee6041d980
+      - name: Render a gallery proof
         run: |
           set -euo pipefail
-          gh api "repos/$REPO/actions/runs/46933140490" --jq '.conclusion' | grep -Fx success
-          gh api "repos/$REPO/actions/artifacts/15635536119" > artifact.json
           python3 - <<'PY'
-          import json, os
-          a=json.load(open("artifact.json"))
-          assert a["workflow_run"]["id"] == 46933140490 and not a["expired"]
-          assert a["digest"] == "sha256:"+os.environ["DIGEST"] and a["name"] == os.environ["IPA"]
-          PY
-          gh api "repos/$REPO/actions/artifacts/15635536119/zip" > "$IPA"
-          echo "$DIGEST  $IPA" | sha256sum -c -
-          python3 - <<'PY'
-          import plistlib, zipfile, os
-          with zipfile.ZipFile(os.environ["IPA"]) as z:
-              assert z.testzip() is None
-              p=plistlib.loads(z.read("Payload/Tendelm.app/Info.plist"))
-              assert (p["CFBundleIdentifier"],p["CFBundleShortVersionString"],p["CFBundleVersion"]) == ("com.n3mostudio.tendelm","1.0.14","20")
-          PY
-          cat > notes.md <<'NOTES'
-          Tendelm tracks daily habits and the time since a start or reset on iPhone and iPad. Your history stays on the device, and you can export it to JSON or CSV.
-          
-          ### In this release
-          
-          - Open **Settings → About Tendelm** to see the installed version and build. This release shows **1.0.14** and **20**.
-          - Choose a backup or habit-history file in Apple’s Files picker and review the import. Backup exports include habits, daily entries, Time Since trackers, and reset history.
-          - Time Since distinguishes scheduled starts, elapsed time since starting, and elapsed time since a reset. The Undo button is easier to tap after editing a reset.
-          - With larger text, long habit names wrap and tracker durations can use multiple lines. If a habit entry fails to save, Tendelm shows the error and preserves a day-note draft for retry.
-          
-          ### Install
-          
-          Download **Tendelm-1.0.14-build-20.ipa** from Assets and sign it with your usual sideloading tool. Requires iOS or iPadOS 18 or later. To check your installation, open **Settings → About Tendelm**.
-          
-          The [release verification run](https://github.com/N3moStudio/Tendelm/actions/runs/46933140490) checked the unsigned device package and the About screen on an iPhone 17 Pro simulator.
-          
-          SHA-256 of the unsigned IPA: `e70a1d8e7bd22ce8ab0dcbb7aa77c0ccf8322fe3f616206c3eee25ee6041d980`
-          NOTES
-          gh release create "$TAG" "$IPA" --repo "$REPO" --target "$TARGET" --draft --title "Tendelm 1.0.14" --notes-file notes.md
-          gh release view "$TAG" --repo "$REPO" --json isDraft,assets > draft.json
-          python3 - <<'PY'
-          import json,os
-          r=json.load(open("draft.json"))
-          assert r["isDraft"] and len(r["assets"]) == 1
-          a=r["assets"][0]
-          assert a["name"] == os.environ["IPA"] and a["size"] == os.path.getsize(os.environ["IPA"])
-          assert a["digest"] == "sha256:"+os.environ["DIGEST"]
-          PY
-          gh release edit "$TAG" --repo "$REPO" --draft=false --latest
-          test "$(gh api "repos/$REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$TARGET"
-  gallery:
-    runs-on: macos-26
-    timeout-minutes: 14
-    steps:
-      - name: Extract original simulator screenshots and prepare README images
-        run: |
-          set -euo pipefail
-          sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
-          mkdir editor settings about
-          gh api "repos/$REPO/actions/artifacts/15554034943/zip" > editor.zip
-          gh api "repos/$REPO/actions/artifacts/15555058832/zip" > settings.zip
-          gh api "repos/$REPO/actions/artifacts/15636793048/zip" > about.zip
-          unzip -qo editor.zip -d editor
-          unzip -qo settings.zip -d settings
-          unzip -qo about.zip -d about
-          for suite in editor settings; do
-            bundle=$(find "$suite" -name '*.xcresult' -type d -print -quit)
-            xcrun xcresulttool export attachments --path "$bundle" --output-path "$suite/export"
-          done
-          python3 - <<'PY'
-          import base64,json,os,subprocess
-          from pathlib import Path
-          picks = {"01-habit-cards":"today","02-time-since":"trackers","03-tracker-detail":"tracker-detail","settings-muted":"appearance","about-version-and-build":"about"}
-          outputs={}
-          for manifest in Path.cwd().rglob("manifest.json"):
-              data=json.loads(manifest.read_text())
-              if not isinstance(data,list): continue
-              for entry in data:
-                  for item in entry.get("attachments",[]):
-                      name=item.get("suggestedHumanReadableName","")
-                      for key,stem in picks.items():
-                          if key not in name or stem in outputs: continue
-                          image=manifest.parent/item["exportedFileName"]
-                          if image.suffix.lower() not in (".png",".jpeg",".jpg",".heic"): continue
-                          out=Path(stem+".jpg")
-                          subprocess.run(["sips","--resampleWidth","660","-s","format","jpeg","-s","formatOptions","84",str(image),"--out",str(out)],check=True)
-                          body={"content":base64.b64encode(out.read_bytes()).decode(),"encoding":"base64"}
-                          response=subprocess.check_output(["gh","api","--method","POST","repos/"+os.environ["REPO"]+"/git/blobs","--input","-"],input=json.dumps(body).encode())
-                          sha=json.loads(response)["sha"]
-                          outputs[stem]=sha
-                          print("GALLERY_IMAGE",stem,sha,flush=True)
-          if not {"today","trackers","tracker-detail"} <= set(outputs): raise RuntimeError("Missing named simulator captures: "+str(outputs))
+          from PIL import Image, ImageDraw
+          import subprocess, base64, io
+          shots = {"tracker-detail":"10b71713f85e1173bf17922ef3ad3942dcde5d72","trackers":"97fa5460d9dec32407238d66adc5e7f50694aa6f","today":"bba691203312e8efe6fb576c614f75d6bbeb7a0c","about":"081bb2a164d3c8f7f0630f759d07b33eac9e5d2d","appearance":"d3da39e60f990997c9fe7a69a15670ab720ff563"}
+          proof = Image.new("RGB", (215*len(shots),504), "white")
+          draw = ImageDraw.Draw(proof)
+          for column, (label,sha) in enumerate(shots.items()):
+              data=subprocess.check_output(["gh","api","repos/N3moStudio/Tendelm/git/blobs/"+sha,"--jq",".content"])
+              source=Image.open(io.BytesIO(base64.b64decode(data)))
+              source.thumbnail((207,470))
+              proof.paste(source,(column*215+(215-source.width)//2,24))
+              draw.text((column*215+8,4),label,fill="black")
+          output=io.BytesIO()
+          proof.save(output,format="JPEG",quality=80,optimize=True)
+          encoded=base64.b64encode(output.getvalue()).decode()
+          for n in range(0,len(encoded),3000):
+              print("PREVIEW_CHUNK "+encoded[n:n+3000])
           PY
