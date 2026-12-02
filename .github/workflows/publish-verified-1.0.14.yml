@@ -14,7 +14,9 @@ jobs:
       - name: Render a gallery proof
         run: |
           set -euo pipefail
-          python3 - <<'PY'
+          python3 -m venv "$RUNNER_TEMP/preview-env"
+          "$RUNNER_TEMP/preview-env/bin/pip" -q install Pillow==11.3.0
+          "$RUNNER_TEMP/preview-env/bin/python" - <<'PY'
           from PIL import Image, ImageDraw
           import subprocess, base64, io
           shots = {"tracker-detail":"10b71713f85e1173bf17922ef3ad3942dcde5d72","trackers":"97fa5460d9dec32407238d66adc5e7f50694aa6f","today":"bba691203312e8efe6fb576c614f75d6bbeb7a0c","about":"081bb2a164d3c8f7f0630f759d07b33eac9e5d2d","appearance":"d3da39e60f990997c9fe7a69a15670ab720ff563"}
