@@ -15,7 +15,8 @@ nonisolated public enum CSVWriter {
     /// French Excel was considered and rejected during research, since
     /// one machine-readable format matters more than one spreadsheet's
     /// import defaults.
-    public static let delimiter: Character = ","
+    public static let delimiter = Character(delimiterScalar)
+    static let delimiterScalar: Unicode.Scalar = ","
 
     /// Join `rows` into CSV text, escaping each field as needed. Every
     /// row, including the last, is terminated with a newline. An empty
@@ -35,14 +36,23 @@ nonisolated public enum CSVWriter {
     /// holding a single empty field serializes to a bare newline, which
     /// reads back as no row at all. Tendelm's backup format always writes
     /// a fixed column count, so the case can't arise there.
-    /// The line-break check runs over unicode scalars, not characters:
-    /// Swift clusters `\r\n` into a *single* `Character` that equals
-    /// neither `"\r"` nor `"\n"`, so a character-wise check silently
-    /// fails to quote a field containing a CRLF pair.
+    ///
+    /// Detect ASCII syntax as scalars so combining marks cannot hide
+    /// punctuation, and so CR and LF are each recognized in a CRLF.
     static func escape(_ field: String) -> String {
-        let hasLineBreak = field.unicodeScalars.contains { $0 == "\n" || $0 == "\r" }
-        let needsQuoting = hasLineBreak || field.contains(delimiter) || field.contains("\"")
+        let scalars = field.unicodeScalars
+        let needsQuoting = scalars.contains {
+            $0 == delimiterScalar || $0 == "\"" || $0 == "\r" || $0 == "\n"
+        }
         guard needsQuoting else { return field }
-        return "\"" + field.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+
+        var escaped = String.UnicodeScalarView()
+        escaped.append("\"")
+        for scalar in scalars {
+            if scalar == "\"" { escaped.append("\"") }
+            escaped.append(scalar)
+        }
+        escaped.append("\"")
+        return String(escaped)
     }
 }

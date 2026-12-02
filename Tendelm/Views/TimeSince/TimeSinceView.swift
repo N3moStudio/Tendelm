@@ -31,14 +31,15 @@ struct TimeSinceView: View {
                             .buttonStyle(.borderedProminent)
                     }
                 } else {
+                    let displayedTrackers = trackers
                     List {
                         Text("One moment at a time.")
                             .font(.subheadline).foregroundStyle(Color.kadoForegroundSecondary)
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
                             .moveDisabled(true)
-                        ForEach(trackers) { tracker in
-                            card(tracker)
+                        ForEach(Array(displayedTrackers.enumerated()), id: \.element.id) { index, tracker in
+                            card(tracker, index: index, trackerCount: displayedTrackers.count)
                                 .frame(maxWidth: 620)
                                 .frame(maxWidth: .infinity)
                                 .listRowBackground(Color.clear)
@@ -79,9 +80,8 @@ struct TimeSinceView: View {
         }
     }
 
-    private func card(_ tracker: TimeSinceTracker) -> some View {
+    private func card(_ tracker: TimeSinceTracker, index: Int, trackerCount: Int) -> some View {
         TimeSinceStartGate(start: tracker.currentStart) { now in
-            let index = trackers.firstIndex(where: { $0.id == tracker.id }) ?? 0
             ZStack(alignment: .topTrailing) {
             VStack(alignment: .leading, spacing: 16) {
                 Button { selectedTracker = tracker.id } label: {
@@ -125,7 +125,7 @@ struct TimeSinceView: View {
                 session: reorder,
                 commit: saveTrackerOrder,
                 moveUp: index > 0 ? { moveTrackers(from: IndexSet(integer: index), to: index - 1) } : nil,
-                moveDown: index + 1 < trackers.count ? { moveTrackers(from: IndexSet(integer: index), to: index + 2) } : nil)
+                moveDown: index + 1 < trackerCount ? { moveTrackers(from: IndexSet(integer: index), to: index + 2) } : nil)
                 .padding(10)
             }
         }

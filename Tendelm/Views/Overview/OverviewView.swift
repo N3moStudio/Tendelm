@@ -10,9 +10,8 @@ import TendelmCore
 ///   Every cell row moves together because there's only one scroll
 ///   state.
 /// - A sibling VStack overlays the scroll view with the habit
-///   labels, positioned over the clear spacer rows. It has a
-///   transparent background and `.allowsHitTesting(false)` so the
-///   scroll + cell taps still reach the layer below.
+///   labels, positioned over the spacer rows. Only the labels handle
+///   touches, so swipes and cell taps reach the scrolling layer.
 /// - Outer `ScrollView(.vertical)` keeps the "Overview" title
 ///   collapsing like Today and Settings.
 ///
@@ -26,6 +25,7 @@ import TendelmCore
 /// record that a container swap could invalidate (issue #63).
 struct OverviewView: View {
     @Environment(\.habitTheme) private var habitTheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Query(
         filter: #Predicate<HabitRecord> { $0.archivedAt == nil },
         sort: \HabitRecord.sortOrder
@@ -42,6 +42,8 @@ struct OverviewView: View {
     @State private var selection: CellSelection?
     @State private var showingNewHabit = false
     @State private var deletionError: String?
+    @State private var noteSaveFailed = false
+    @State private var retainedDayNotes: [DayEditPopover.DraftKey: String] = [:]
     /// The latest popover step, for the haptic — recorded at the
     /// mutation site, as on the detail screen.
     @State private var quickLog: QuickLogEvent?
@@ -49,6 +51,7 @@ struct OverviewView: View {
     private static let dayWindow = 30
     private static let cellSize: CGFloat = 36
     private static let cellSpacing: CGFloat = 6
+    private static let horizontalPadding: CGFloat = 16
     private static let labelHeight: CGFloat = 44
     private static let labelBottomPadding: CGFloat = 8
     private static let rowGap: CGFloat = 12
@@ -62,6 +65,11 @@ struct OverviewView: View {
         let date: Date
     }
 
+    private struct DayColumn {
+        let date: Date
+        let spokenDate: String
+    }
+
     var body: some View {
         NavigationStack {
             content
@@ -71,6 +79,11 @@ struct OverviewView: View {
                 .alert("Couldn't delete habit", isPresented: Binding(get: { deletionError != nil }, set: { if !$0 { deletionError = nil } })) {
                     Button("OK", role: .cancel) {}
                 } message: { Text(deletionError ?? "") }
+                .alert("Couldn't update habit", isPresented: $noteSaveFailed) {
+                    Button("OK", role: .cancel) {}
+                } message: {
+                    Text("Your change wasn’t saved. Try again.")
+                }
                 .sheet(isPresented: $showingNewHabit) {
                     NewHabitFormView(model: NewHabitFormModel())
                 }
@@ -104,6 +117,12 @@ struct OverviewView: View {
     private var matrix: some View {
         let today = calendar.startOfDay(for: now)
         let days = dayRange(endingAt: today)
+        // The spoken date is shared by every habit in the column.
+        let formatter = DateFormatter()
+        formatter.calendar = calendar
+        formatter.locale = calendar.locale ?? .current
+        formatter.dateStyle = .full
+        let columns = days.map { DayColumn(date: $0, spokenDate: formatter.string(from: $0)) }
         let snapshots = records.map { record -> (Habit, [Completion]) in
             (record.snapshot, (record.completions ?? []).compactMap(\.snapshot))
         }
@@ -129,7 +148,12 @@ struct OverviewView: View {
 
         return ScrollView(.vertical) {
             ZStack(alignment: .topLeading) {
-                scrollingCells(rows: rows, days: days, completionsByHabit: completionsByHabit)
+                scrollingCells(
+                    rows: rows,
+                    columns: columns,
+                    completionsByHabit: completionsByHabit,
+                    metrics: metrics
+                )
                 labelsOverlay(rows: rows, metrics: metrics)
             }
             .padding(.vertical, 8)
@@ -165,15 +189,16 @@ struct OverviewView: View {
 
     private func scrollingCells(
         rows: [MatrixRow],
-        days: [Date],
-        completionsByHabit: [UUID: [Completion]]
+        columns: [DayColumn],
+        completionsByHabit: [UUID: [Completion]],
+        metrics: [UUID: (streak: Int, scorePercent: Int)]
     ) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 0) {
                 // Date column headers — scroll horizontally with the cells.
                 HStack(spacing: Self.cellSpacing) {
-                    ForEach(days, id: \.self) { day in
-                        DayColumnHeader(date: day, width: Self.cellSize)
+                    ForEach(columns, id: \.date) { column in
+                        DayColumnHeader(date: column.date, width: Self.cellSize)
                     }
                 }
                 .frame(height: Self.headerHeight)
@@ -181,15 +206,26 @@ struct OverviewView: View {
                 Color.clear.frame(height: Self.rowGap)
 
                 ForEach(rows, id: \.habit.id) { row in
-                    // Transparent spacer where the label + padding overlay.
-                    Color.clear.frame(height: Self.labelHeight + Self.labelBottomPadding)
-                    cellRow(row, days: days, completions: completionsByHabit[row.habit.id] ?? [])
+                    if dynamicTypeSize.isAccessibilitySize {
+                        // Size the slot from the same label and viewport width as the overlay.
+                        habitLabel(row.habit, metrics: metrics[row.habit.id])
+                            .hidden()
+                            .accessibilityHidden(true)
+                            .allowsHitTesting(false)
+                            .containerRelativeFrame(.horizontal, alignment: .leading) { width, _ in
+                                max(0, width - 2 * Self.horizontalPadding)
+                            }
+                            .padding(.bottom, Self.labelBottomPadding)
+                    } else {
+                        Color.clear.frame(height: Self.labelHeight + Self.labelBottomPadding)
+                    }
+                    cellRow(row, columns: columns, completions: completionsByHabit[row.habit.id] ?? [])
                     if row.habit.id != rows.last?.habit.id {
                         Color.clear.frame(height: Self.rowGap)
                     }
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, Self.horizontalPadding)
         }
         .defaultScrollAnchor(.trailing)
     }
@@ -205,34 +241,13 @@ struct OverviewView: View {
                 .allowsHitTesting(false)
 
             ForEach(rows, id: \.habit.id) { row in
-                HStack(spacing: 8) {
-                    Image(systemName: row.habit.icon)
-                        .font(.callout.weight(.semibold))
-                        .foregroundStyle(row.habit.color.color(in: habitTheme))
-                    Text(row.habit.name)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(Color.kadoForeground)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        // On the `Text` rather than the enclosing
-                        // `HStack`: an identifier on the row would be
-                        // stamped over the `MetricsChip` beside it.
-                        .accessibilityIdentifier(
-                            AccessibilityID.Overview.habitLabel(row.habit.id)
-                        )
-                    Spacer(minLength: 8)
-                    if let m = metrics[row.habit.id] {
-                        MetricsChip(streak: m.streak, scorePercent: m.scorePercent)
+                habitLabel(row.habit, metrics: metrics[row.habit.id])
+                    .contentShape(Rectangle())
+                    .contextMenu {
+                        Button("Delete", systemImage: "trash", role: .destructive) { moveToRecentlyDeleted(row.habit.id) }
+                            .accessibilityIdentifier("habit.delete")
                     }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .frame(height: Self.labelHeight)
-                .contentShape(Rectangle())
-                .contextMenu {
-                    Button("Delete", systemImage: "trash", role: .destructive) { moveToRecentlyDeleted(row.habit.id) }
-                        .accessibilityIdentifier("habit.delete")
-                }
-                .accessibilityAction(named: "Delete") { moveToRecentlyDeleted(row.habit.id) }
+                    .accessibilityAction(named: "Delete") { moveToRecentlyDeleted(row.habit.id) }
 
                 // Spacer for the breathing room below the name + the
                 // cell row itself, so the next label lines up with the
@@ -245,7 +260,44 @@ struct OverviewView: View {
                 }
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, Self.horizontalPadding)
+    }
+
+    private func habitLabel(_ habit: Habit, metrics: (streak: Int, scorePercent: Int)?) -> some View {
+        let icon = Image(systemName: habit.icon)
+            .font(.callout.weight(.semibold))
+            .foregroundStyle(habit.color.color(in: habitTheme))
+        let title = Text(habit.name)
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(Color.kadoForeground)
+            .accessibilityIdentifier(AccessibilityID.Overview.habitLabel(habit.id))
+
+        return Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        icon
+                        title
+                            .lineLimit(nil)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let metrics {
+                        MetricsChip(streak: metrics.streak, scorePercent: metrics.scorePercent)
+                    }
+                }
+            } else {
+                HStack(spacing: 8) {
+                    icon
+                    title.lineLimit(1).truncationMode(.tail)
+                    Spacer(minLength: 8)
+                    if let metrics {
+                        MetricsChip(streak: metrics.streak, scorePercent: metrics.scorePercent)
+                    }
+                }
+                .frame(height: Self.labelHeight)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func moveToRecentlyDeleted(_ id: UUID) {
@@ -256,15 +308,15 @@ struct OverviewView: View {
         } catch { deletionError = error.localizedDescription }
     }
 
-    private func cellRow(_ row: MatrixRow, days: [Date], completions: [Completion]) -> some View {
+    private func cellRow(_ row: MatrixRow, columns: [DayColumn], completions: [Completion]) -> some View {
         HStack(spacing: Self.cellSpacing) {
-            ForEach(Array(zip(days, row.days).enumerated()), id: \.offset) { offset, pair in
-                let (day, cell) = pair
+            ForEach(Array(zip(columns, row.days).enumerated()), id: \.offset) { offset, pair in
+                let (column, cell) = pair
                 matrixCell(
                     row: row,
-                    day: day,
+                    column: column,
                     cell: cell,
-                    daysAgo: days.count - 1 - offset,
+                    daysAgo: columns.count - 1 - offset,
                     completions: completions
                 )
             }
@@ -288,12 +340,13 @@ struct OverviewView: View {
     @ViewBuilder
     private func matrixCell(
         row: MatrixRow,
-        day: Date,
+        column: DayColumn,
         cell: DayCell,
         daysAgo: Int,
         completions: [Completion]
     ) -> some View {
-        let label = Self.accessibilityLabel(habit: row.habit, date: day, cell: cell, calendar: calendar)
+        let day = column.date
+        let label = Self.accessibilityLabel(habit: row.habit, spokenDate: column.spokenDate, cell: cell)
         let identifier = AccessibilityID.Overview.cell(row.habit.id, daysAgo: daysAgo)
         let visual = MatrixCell(state: cell, color: row.habit.color, size: Self.cellSize)
         if cell.isEditable || isSelected(habitID: row.habit.id, date: day) {
@@ -340,18 +393,24 @@ struct OverviewView: View {
         case .future, .beforeStart, .scored:
             notScheduled = false
         }
+        let key = DayEditPopover.DraftKey(habitID: habit.id, day: calendar.startOfDay(for: day))
         return DayEditPopover(
             habit: habit,
             date: day,
             currentValue: completion?.value ?? 0,
             currentNote: completion?.note,
-            onToggle: { toggle(habit, on: day) },
-            onSetCounter: { value in setCounter(value, for: habit, on: day) },
-            onSetTimerSeconds: { seconds in setTimerSeconds(seconds, for: habit, on: day) },
-            onClear: { clear(habit, on: day) },
-            onNoteChanged: { note in setNote(note, for: habit, on: day) },
+            onToggle: { try toggle(habit, on: day) },
+            onSetCounter: { value in try setCounter(value, for: habit, on: day) },
+            onSetTimerSeconds: { seconds in try setTimerSeconds(seconds, for: habit, on: day) },
+            onClear: { try clear(habit, on: day) },
+            onNoteChanged: { note in try setNote(note, for: habit, on: day) },
             notScheduled: notScheduled,
-            backdatesStart: backdatesStart
+            backdatesStart: backdatesStart,
+            retainedNoteDraft: Binding(
+                get: { retainedDayNotes[key] },
+                set: { retainedDayNotes[key] = $0 }
+            ),
+            onNoteSaveFailureOnDismiss: { noteSaveFailed = true }
         )
         .presentationCompactAdaptation(.popover)
     }
@@ -374,33 +433,33 @@ struct OverviewView: View {
         quickLog = event
     }
 
-    private func toggle(_ habit: Habit, on day: Date) {
-        guard let record = record(for: habit) else { return }
-        let change = dayEditor.toggle(for: record, on: day, in: modelContext)
+    private func toggle(_ habit: Habit, on day: Date) throws {
+        guard let record = record(for: habit) else { throw DayCompletionEditor.EditError.habitUnavailable }
+        let change = try dayEditor.toggle(for: record, on: day, in: modelContext)
         recordQuickLog(change, type: habit.type)
     }
 
-    private func setCounter(_ value: Double, for habit: Habit, on day: Date) {
-        guard let record = record(for: habit) else { return }
-        let change = dayEditor.setCounter(value, for: record, on: day, in: modelContext)
+    private func setCounter(_ value: Double, for habit: Habit, on day: Date) throws {
+        guard let record = record(for: habit) else { throw DayCompletionEditor.EditError.habitUnavailable }
+        let change = try dayEditor.setCounter(value, for: record, on: day, in: modelContext)
         recordQuickLog(change, type: habit.type)
     }
 
-    private func setTimerSeconds(_ seconds: TimeInterval, for habit: Habit, on day: Date) {
-        guard let record = record(for: habit) else { return }
-        let change = dayEditor.setTimerSeconds(seconds, for: record, on: day, in: modelContext)
+    private func setTimerSeconds(_ seconds: TimeInterval, for habit: Habit, on day: Date) throws {
+        guard let record = record(for: habit) else { throw DayCompletionEditor.EditError.habitUnavailable }
+        let change = try dayEditor.setTimerSeconds(seconds, for: record, on: day, in: modelContext)
         recordQuickLog(change, type: habit.type)
     }
 
-    private func clear(_ habit: Habit, on day: Date) {
-        guard let record = record(for: habit) else { return }
-        let change = dayEditor.clear(for: record, on: day, in: modelContext)
+    private func clear(_ habit: Habit, on day: Date) throws {
+        guard let record = record(for: habit) else { throw DayCompletionEditor.EditError.habitUnavailable }
+        let change = try dayEditor.clear(for: record, on: day, in: modelContext)
         recordQuickLog(change, type: habit.type)
     }
 
-    private func setNote(_ note: String?, for habit: Habit, on day: Date) {
-        guard let record = record(for: habit) else { return }
-        dayEditor.setNote(note, for: record, on: day, in: modelContext)
+    private func setNote(_ note: String?, for habit: Habit, on day: Date) throws {
+        guard let record = record(for: habit) else { throw DayCompletionEditor.EditError.habitUnavailable }
+        try dayEditor.setNote(note, for: record, on: day, in: modelContext)
     }
 
     private func dayRange(endingAt today: Date) -> [Date] {
@@ -413,16 +472,9 @@ struct OverviewView: View {
     /// `"{habit}, {localized date}, {state}"`.
     private static func accessibilityLabel(
         habit: Habit,
-        date: Date,
-        cell: DayCell,
-        calendar: Calendar
+        spokenDate: String,
+        cell: DayCell
     ) -> String {
-        let formatter = DateFormatter()
-        formatter.calendar = calendar
-        formatter.locale = calendar.locale ?? .current
-        formatter.dateStyle = .full
-        let dateString = formatter.string(from: date)
-
         let state: String
         switch cell {
         case .future:
@@ -441,7 +493,7 @@ struct OverviewView: View {
                 comment: "Overview cell state for a day logged outside the habit's schedule. Argument: the completion phrase, e.g. 'completed'."
             )
         }
-        return "\(habit.name), \(dateString), \(state)"
+        return "\(habit.name), \(spokenDate), \(state)"
     }
 
     /// Shared wording for a day's value, used on its own for

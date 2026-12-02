@@ -50,6 +50,7 @@ struct SettingsView: View {
                             .tendelmSettingsPage()
                             .navigationTitle("About Tendelm").navigationBarTitleDisplayMode(.inline)
                     } label: { SettingsRow(title: "About Tendelm", symbol: "info.circle") }
+                    .accessibilityIdentifier("settings.about")
                     NavigationLink { AdvancedSettingsView() } label: {
                         SettingsRow(title: "Advanced", symbol: "wrench.and.screwdriver")
                     }.accessibilityIdentifier("settings.advanced")

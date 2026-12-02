@@ -1,20 +1,11 @@
 import XCTest
 import UIKit
 
-/// The Habit colours picker (#111) reaches the app-wide theme.
-///
-/// `HabitColorTests` sweeps what each theme paints; what a unit test
-/// cannot see is whether a tap in Settings reaches the environment
-/// every habit view reads, *live* — a theme that only lands on the
-/// next launch would pass the unit suite. Also the one place the
-/// picker and the recoloured screens get photographed, since the
-/// build tooling cannot tap into Settings.
+/// Exercises the independent habit colors, app palette, and Display controls.
 final class HabitThemePickerTests: TendelmUITestCase {
 
     private func themeRow(_ rawValue: String, in app: XCUIApplication) -> XCUIElement {
-        app.descendants(matching: .any)
-            .matching(identifier: AccessibilityID.Settings.habitThemeRow(rawValue))
-            .firstMatch
+        app.buttons[AccessibilityID.Settings.habitThemeRow(rawValue)].firstMatch
     }
 
     private func appThemeRow(_ rawValue: String, in app: XCUIApplication) -> XCUIElement {
@@ -35,45 +26,46 @@ final class HabitThemePickerTests: TendelmUITestCase {
     }
 
     @MainActor
-    func testChoosingMutedRecoloursTheAppWithoutARelaunch() {
+    func testChoosingMutedRecoloursTheAppWithoutARelaunch() throws {
         let app = launchApp(seedProduction: true, seedForScreenshots: true)
         waitForTodayRows(in: app)
-        let before = badgePixels(in: app)
-        capture(app, "habit-theme-today-kado")
+        let rowID = todayRows(in: app).firstMatch.identifier
+        let row = app.descendants(matching: .any)[rowID].firstMatch
+        let before = try badgePixels(for: row)
 
         openAppearance(in: app)
         let kado = themeRow("kado", in: app)
         let muted = themeRow("muted", in: app)
         scrollTo(muted, in: app)
-        scrollClearOfTabBar(muted, in: app)
-        XCTAssertTrue(kado.exists, "Settings should offer the Tendelm theme.")
-        capture(app, "habit-theme-picker-kado")
-
         XCTAssertTrue(kado.isSelected, "Tendelm should be the theme a fresh install starts on.")
+
         muted.tap()
-        let mutedSelected = expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: muted)
-        wait(for: [mutedSelected], timeout: 5)
+        let selected = expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: muted)
+        wait(for: [selected], timeout: 5)
         XCTAssertFalse(kado.isSelected, "Choosing Muted should deselect Tendelm.")
-        capture(app, "habit-theme-picker-muted")
 
         tapTab(.overview, in: app)
-        capture(app, "habit-theme-overview-muted")
-
+        XCTAssertTrue(app.navigationBars["Overview"].waitForExistence(timeout: 10),
+                      "Overview should open after changing habit colors.")
         tapTab(.today, in: app)
-        waitForTodayRows(in: app)
-        capture(app, "habit-theme-today-muted")
-        XCTAssertNotEqual(before, badgePixels(in: app), "The habit's painted badge must change, not only the Settings checkmark.")
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        let after = try badgePixels(for: row)
+        XCTAssertNotEqual(before, after, "The habit's painted badge must change in the running app.")
     }
 
     @MainActor
-    private func badgePixels(in app: XCUIApplication) -> Data? {
-        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
-        let image = todayRows(in: app).firstMatch.screenshot().image
-        guard let cg = image.cgImage else { return nil }
+    private func badgePixels(for row: XCUIElement) throws -> Data {
+        let image = row.screenshot().image
+        let pixels = try XCTUnwrap(image.cgImage)
         // Only the leading badge: excludes text, counts, clocks and controls.
         let crop = CGRect(x: 0, y: 4 * image.scale, width: 38 * image.scale, height: 38 * image.scale)
-        guard let badge = cg.cropping(to: crop) else { return nil }
-        return UIImage(cgImage: badge).pngData()
+        let badge = try XCTUnwrap(pixels.cropping(to: crop))
+        let data = try XCTUnwrap(UIImage(cgImage: badge).pngData())
+        let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.png")
+        attachment.name = "habit-badge"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        return data
     }
 
     @MainActor
@@ -114,10 +106,7 @@ final class HabitThemePickerTests: TendelmUITestCase {
         return pixel.dataProvider?.data as Data?
     }
 
-    /// A paid theme without the pack (#113) opens the pack instead of
-    /// being picked. The routing is the half a unit test can't see:
-    /// the destination sits on `AppearanceView`'s `Form`, and a
-    /// `navigationDestination` in the wrong place is silently ignored.
+    /// Every app palette should be selectable and repaint the visible page.
     @MainActor
     func testEveryPaletteIsSelectableInPersonalEdition() {
         let app = launchApp(seedProduction: true, seedForScreenshots: true)
@@ -146,18 +135,18 @@ final class HabitThemePickerTests: TendelmUITestCase {
     }
 }
 
-/// Photographs every paid palette (#113) for the PR record: Today,
+/// Photographs the alternate palettes for the PR record: Today,
 /// Overview and the medium widget, in whichever appearance the
 /// simulator is in — `simctl ui <udid> appearance dark` between two
 /// runs gives both. Asserts only that each screen was reached, so
 /// `make e2e` skips it, as it does `ScreenshotTests`.
 final class HabitPaletteCaptureTests: TendelmUITestCase {
 
-    private let paidThemes = ["muted", "autumn", "monochromeSage"]
+    private let alternateThemes = ["muted", "autumn", "monochromeSage"]
 
     @MainActor
     func testCaptureEveryPaidPalette() {
-        for theme in paidThemes {
+        for theme in alternateThemes {
             let app = launchApp(
                 seedProduction: true, seedForScreenshots: true,
                 supporter: true, habitTheme: theme

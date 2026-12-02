@@ -21,6 +21,7 @@ struct TimerLogSheet: View {
     /// today-completion lookup. `nil` before first render.
     @State private var text: String?
     @State private var saveTick = 0
+    @State private var showSaveError = false
 
     /// A day's worth of minutes. The stepper stopped at eight hours,
     /// which was about how far anyone would tap; typed, the only
@@ -96,6 +97,11 @@ struct TimerLogSheet: View {
             // iPad and hardware keyboards.
             .onSubmit { save() }
             .sensoryFeedback(.success, trigger: saveTick)
+            .alert("Couldn't save log", isPresented: $showSaveError) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("Your change wasn’t saved. Try again.")
+            }
             .onAppear {
                 if text == nil { text = entry.text(for: defaultMinutes()) }
             }
@@ -124,20 +130,21 @@ struct TimerLogSheet: View {
         guard let minutes else { return }
         let logger = CompletionLogger(calendar: calendar)
         let instant = dayBoundary.loggingInstant(for: .now, on: today)
-        if minutes == 0 {
-            // `logTimerSession` would keep a zero-second record; clearing
-            // returns the day to missed, as stepping the popover to 0 does.
-            logger.clear(for: habit, on: instant, in: modelContext)
-        } else {
-            logger.logTimerSession(
-                for: habit,
-                seconds: TimeInterval(minutes) * 60,
-                on: instant,
-                in: modelContext
-            )
+        do {
+            try logger.saveChanges(for: habit, on: instant, in: modelContext) {
+                if minutes == 0 {
+                    // A zero-minute entry clears the day, keeping any note.
+                    logger.clear(for: habit, on: instant, in: modelContext)
+                } else {
+                    logger.logTimerSession(
+                        for: habit, seconds: TimeInterval(minutes) * 60, on: instant, in: modelContext
+                    )
+                }
+            }
+        } catch {
+            showSaveError = true
+            return
         }
-        try? modelContext.save()
-        WidgetReloader.reloadAll(using: modelContext)
         saveTick += 1
         dismiss()
     }

@@ -1,65 +1,73 @@
 import XCTest
 
-/// The day-complete celebration, end to end: the edge is detected in
-/// the snapshot rebuild after a save, and the overlay that answers it
-/// has no seam a unit test could assert on. So this drives the real
-/// app — an empty store, one habit created through the sheet, one tap
-/// on its pill — and waits for the caption that rides along with the
-/// confetti.
+/// Drives the real completion control and observes the celebration that
+/// follows the saved change.
 final class DayCompletionCelebrationTests: TendelmUITestCase {
 
     @MainActor
     func testCompletingTheOnlyDueHabitShowsTheCelebration() {
-        let app = launchApp(seedProduction: false)
+        let app = launchApp(seedProduction: false, holdDayCompletionCelebration: true)
 
-        tapTab(.today, in: app)
-        createHabit(named: "Stretch", in: app)
-        waitForTodayRows(in: app)
-
-        let row = todayRows(in: app).firstMatch
-        // The row is one accessibility element (see `HabitRowView`), so
-        // its pill can't be addressed on its own. The check circle sits
-        // at the trailing edge; the centre of the row would push
-        // Detail instead.
-        row.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-
-        let caption = app.descendants(matching: .any)[AccessibilityID.Celebration.caption]
+        let caption = completeOnlyDueHabit(in: app)
         XCTAssertTrue(
-            caption.waitForExistence(timeout: 5),
+            caption.waitForExistence(timeout: 10),
             "Completing the only habit due today should show the “All done for today” caption."
         )
-        // Several frames across the burst rather than one: how far in
-        // the first lands depends on how long `waitForExistence` and
-        // the screenshot took on this machine, and a single frame timed
-        // for one run has landed on the last stragglers on the next. A
-        // burst lasts about two seconds; a frame every third of one
-        // guarantees a picture with the confetti mid-air.
-        for frame in 0..<4 {
-            capture(app, "celebration-\(frame)")
-            Thread.sleep(forTimeInterval: 0.3)
-        }
+        capture(app, "day-completion-celebration")
         XCTAssertEqual(app.state, .runningForeground)
     }
 
     @MainActor
     func testTheCelebrationLetsTouchesThrough() {
-        let app = launchApp(seedProduction: false)
+        let app = launchApp(seedProduction: false, holdDayCompletionCelebration: true)
 
-        tapTab(.today, in: app)
-        createHabit(named: "Stretch", in: app)
-        waitForTodayRows(in: app)
+        let caption = completeOnlyDueHabit(in: app)
+        XCTAssertTrue(caption.waitForExistence(timeout: 10))
 
-        let row = todayRows(in: app).firstMatch
-        row.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-        let caption = app.descendants(matching: .any)[AccessibilityID.Celebration.caption]
-        XCTAssertTrue(caption.waitForExistence(timeout: 5))
-
-        // With the overlay up, the + in the toolbar must still open the
-        // sheet — the confetti is decoration, not a modal.
+        // With the celebration visible, the toolbar must still open the form.
         app.buttons[AccessibilityID.Today.newHabitButton].firstMatch.tap()
         XCTAssertTrue(
             app.textFields[AccessibilityID.NewHabit.nameField].waitForExistence(timeout: 10),
             "A tap through the celebration overlay should reach the toolbar."
         )
+    }
+
+    @MainActor
+    private func completeOnlyDueHabit(in app: XCUIApplication) -> XCUIElement {
+        tapTab(.today, in: app)
+        createHabit(named: "Stretch", in: app)
+        waitForTodayRows(in: app)
+
+        let rows = todayRows(in: app)
+        // SwiftUI can expose both the List cell and the combined row
+        // under the same identifier. Count habits by identity.
+        let habitIDs = Set(rows.allElementsBoundByIndex.map(\.identifier))
+        XCTAssertEqual(habitIDs.count, 1, "The fixture should contain exactly one habit.")
+        let rowID = rows.firstMatch.identifier
+        let row = rows.matching(
+            NSPredicate(format: "identifier == %@ AND label == %@", rowID, "Stretch, not done")
+        ).firstMatch
+        let caption = app.descendants(matching: .any)[AccessibilityID.Celebration.caption]
+        XCTAssertFalse(caption.exists, "Creating the incomplete habit should not celebrate.")
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "The habit should start incomplete.")
+
+        // The completion button belongs to the combined row. Its touch
+        // target immediately precedes the separately accessible reorder
+        // grip, which has the same width as the button.
+        let grip = elements(withIdentifierPrefix: "reorder.habit.", in: app).firstMatch
+        XCTAssertTrue(grip.waitForExistence(timeout: 10))
+        let gripFrame = grip.frame
+        let rowFrame = row.frame
+        let checkmarkX = gripFrame.minX - gripFrame.width / 2
+        XCTAssertTrue(rowFrame.contains(CGPoint(x: checkmarkX, y: rowFrame.midY)))
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+            .withOffset(CGVector(dx: checkmarkX - rowFrame.minX, dy: 0))
+            .tap()
+
+        let done = rows.matching(
+            NSPredicate(format: "identifier == %@ AND label == %@", rowID, "Stretch, done")
+        ).firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 10), "The checkmark should complete the same habit.")
+        return caption
     }
 }

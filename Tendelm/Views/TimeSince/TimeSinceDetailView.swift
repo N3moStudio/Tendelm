@@ -7,6 +7,7 @@ struct TimeSinceDetailView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @Environment(\.calendar) private var calendar
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @Query private var records: [TimeSinceRecord]
     private enum Sheet: String, Identifiable {
@@ -16,6 +17,7 @@ struct TimeSinceDetailView: View {
     @State private var sheet: Sheet?
     @State private var showsDelete = false
     @State private var undoAction: TimeSinceUndoAction?
+    @State private var pendingPreviousResetUndo: PreviousResetChange?
     @State private var error: String?
     @State private var feedback = 0
 
@@ -24,70 +26,74 @@ struct TimeSinceDetailView: View {
     var body: some View {
         Group {
             if let value = tracker {
-                List {
-                    Section {
-                        TimeSinceStartGate(start: value.currentStart) { now in
+                TimeSinceStartGate(start: value.currentStart) { now in
+                    let isScheduled = now < value.currentStart
+                    let elapsedHeading: LocalizedStringKey = isScheduled
+                        ? "Scheduled start"
+                        : (value.resets.isEmpty ? "Time since start" : "Time since last reset")
+                    List {
+                        Section {
                             VStack(alignment: .leading, spacing: 16) {
                                 Text(value.name).font(.title2.weight(.semibold))
                                     .fixedSize(horizontal: false, vertical: true)
                                 VStack(alignment: .leading, spacing: 10) {
-                                    Text(now < value.currentStart ? "Scheduled start" : "Time since last reset")
+                                    Text(elapsedHeading)
                                         .font(.subheadline).foregroundStyle(Color.kadoForegroundSecondary)
                                     ElapsedTimeLabel(start: value.currentStart, showsSeconds: true)
                                 }
-                                Text(now < value.currentStart
+                                Text(isScheduled
                                     ? "Starts \(value.currentStart.formatted(date: .abbreviated, time: .shortened))"
                                     : "Since \(value.currentStart.formatted(date: .abbreviated, time: .shortened))")
                                     .font(.footnote).foregroundStyle(Color.kadoForegroundSecondary)
                                 VStack(alignment: .leading, spacing: 8) { resetActions(value, now: now) }
                                     .font(.subheadline)
                             }.padding(.vertical, 8)
+                        } footer: {
+                            Text("A reset records what happened. Your earlier time still counts.")
                         }
-                    } footer: {
-                        Text("A reset records what happened. Your earlier time still counts.")
-                    }
-                    .listRowBackground(Color.kadoBackgroundSecondary)
-                    let groups = Dictionary(grouping: value.orderedResets) { event in
-                        calendar.dateInterval(of: .month, for: event.date)?.start ?? event.date
-                    }
-                    ForEach(groups.keys.sorted(by: >), id: \.self) { month in
-                    Section(month.formatted(.dateTime.month(.wide).year())) {
-                        ForEach((groups[month] ?? []).reversed()) { event in
-                            VStack(alignment: .leading, spacing: 4) {
-                                ViewThatFits(in: .horizontal) {
-                                    HStack {
-                                        Text(event.date, format: .dateTime.month(.abbreviated).day()).fontWeight(.medium)
-                                        Spacer()
-                                        Text(event.date, format: .dateTime.hour().minute().second()).monospacedDigit()
+                        .listRowBackground(Color.kadoBackgroundSecondary)
+                        let groups = Dictionary(grouping: value.orderedResets) { event in
+                            calendar.dateInterval(of: .month, for: event.date)?.start ?? event.date
+                        }
+                        ForEach(groups.keys.sorted(by: >), id: \.self) { month in
+                            Section(month.formatted(.dateTime.month(.wide).year())) {
+                                ForEach((groups[month] ?? []).reversed()) { event in
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        ViewThatFits(in: .horizontal) {
+                                            HStack {
+                                                Text(event.date, format: .dateTime.month(.abbreviated).day()).fontWeight(.medium)
+                                                Spacer()
+                                                Text(event.date, format: .dateTime.hour().minute().second()).monospacedDigit()
+                                            }
+                                            Text(event.date, format: .dateTime.day().month().year().hour().minute().second())
+                                        }
+                                        Text("Reset logged")
+                                            .font(.footnote).foregroundStyle(Color.kadoForegroundSecondary)
                                     }
-                                    Text(event.date, format: .dateTime.day().month().year().hour().minute().second())
+                                    .accessibilityElement(children: .combine)
+                                    .accessibilityIdentifier("timeSince.history.\(event.id)")
+                                    .accessibilityAction(named: Text("Delete reset")) { deleteReset(event.id) }
+                                    .contextMenu {
+                                        Button("Delete reset", systemImage: "trash", role: .destructive) { deleteReset(event.id) }
+                                            .accessibilityIdentifier("timeSince.history.menuDelete.\(event.id)")
+                                    }
+                                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                        Button("Delete", systemImage: "trash", role: .destructive) { deleteReset(event.id) }
+                                            .accessibilityIdentifier("timeSince.history.delete.\(event.id)")
+                                    }
                                 }
-                                Text("Reset logged")
+                            }.listRowBackground(Color.kadoBackgroundSecondary)
+                        }
+                        Section("Start date") {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(now < value.startedAt ? "Tracking scheduled" : "Tracking began")
+                                Text(value.startedAt, format: .dateTime.day().month().year().hour().minute())
                                     .font(.footnote).foregroundStyle(Color.kadoForegroundSecondary)
                             }
-                            .accessibilityElement(children: .combine)
-                            .accessibilityIdentifier("timeSince.history.\(event.id)")
-                            .accessibilityAction(named: Text("Delete reset")) { deleteReset(event.id) }
-                            .contextMenu {
-                                Button("Delete reset", systemImage: "trash", role: .destructive) { deleteReset(event.id) }
-                                    .accessibilityIdentifier("timeSince.history.menuDelete.\(event.id)")
-                            }
-                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                Button("Delete", systemImage: "trash", role: .destructive) { deleteReset(event.id) }
-                                    .accessibilityIdentifier("timeSince.history.delete.\(event.id)")
-                            }
-                        }
-                    }.listRowBackground(Color.kadoBackgroundSecondary)
+                        }.listRowBackground(Color.kadoBackgroundSecondary)
                     }
-                    Section("Start date") {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Tracking began")
-                            Text(value.startedAt, format: .dateTime.day().month().year().hour().minute())
-                                .font(.footnote).foregroundStyle(Color.kadoForegroundSecondary)
-                        }
-                    }.listRowBackground(Color.kadoBackgroundSecondary)
+                    .scrollContentBackground(.hidden)
                 }
-                .scrollContentBackground(.hidden)
             } else {
                 ContentUnavailableView("Tracker unavailable", systemImage: "leaf")
             }
@@ -106,13 +112,16 @@ struct TimeSinceDetailView: View {
                 .accessibilityIdentifier("timeSince.options")
             }
         }
-        .sheet(item: $sheet) { selection in
+        .sheet(item: $sheet, onDismiss: offerUndoAfterSheet) { selection in
             if let value = tracker {
                 switch selection {
                 case .edit: TimeSinceEditor(tracker: value)
                 case .previousReset: PreviousResetSheet(tracker: value, onSave: recordPreviousReset)
                 }
             }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { pendingPreviousResetUndo = nil }
         }
         .confirmationDialog("Move this tracker to Recently Deleted?", isPresented: $showsDelete, titleVisibility: .visible) {
             Button("Delete tracker", role: .destructive) {
@@ -186,7 +195,13 @@ struct TimeSinceDetailView: View {
         guard var value = tracker else { throw TimeSinceError.invalidTracker }
         let change = try value.recordPreviousReset(at: date)
         try TimeSinceStore().save(value, in: context)
-        showUndo(.added(change))
+        pendingPreviousResetUndo = change
         feedback += 1
+    }
+
+    private func offerUndoAfterSheet() {
+        guard let change = pendingPreviousResetUndo else { return }
+        pendingPreviousResetUndo = nil
+        if scenePhase == .active { showUndo(.added(change)) }
     }
 }

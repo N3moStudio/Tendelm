@@ -2,7 +2,16 @@ import SwiftUI
 import TendelmCore
 
 struct SupportSection: View {
+    private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+    private let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+
     var body: some View {
+        Section {
+            infoRow("Version", value: version, identifier: "about.version")
+            infoRow("Build", value: build, identifier: "about.build")
+        }
+        .listRowBackground(Color.kadoBackgroundSecondary)
+
         Section {
             Link(destination: Self.feedbackURL) {
                 Label("Project & feedback", systemImage: "curlybraces")
@@ -19,6 +28,17 @@ struct SupportSection: View {
                 .foregroundStyle(Color.kadoForegroundSecondary)
         }
         .listRowBackground(Color.kadoBackgroundSecondary)
+    }
+
+    private func infoRow(_ title: LocalizedStringKey, value: String?, identifier: String) -> some View {
+        let displayValue = value ?? String(localized: "Unavailable")
+        return LabeledContent(title) {
+            Text(verbatim: displayValue)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(title))
+        .accessibilityValue(Text(verbatim: displayValue))
+        .accessibilityIdentifier(identifier)
     }
 
     private static let feedbackURL = URL(

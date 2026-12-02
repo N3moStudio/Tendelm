@@ -5,27 +5,31 @@ struct ElapsedTimeLabel: View {
     let start: Date
     var showsSeconds = false
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.calendar) private var calendar
+    @Environment(\.locale) private var locale
     @State private var visible = false
     @State private var mountedAt = Date.now
 
     var body: some View {
+        // Build once for the current locale and precision, outside the timeline's updates.
+        let formatter = durationFormatter
         Group {
             if visible && scenePhase == .active {
                 let interval: TimeInterval = showsSeconds ? 1 : 60
                 // A stable past anchor also ticks before a future start.
                 let anchor = start.addingTimeInterval(-max(0, ceil(start.timeIntervalSince(mountedAt) / interval)) * interval)
                 TimelineView(.periodic(from: anchor, by: interval)) { context in
-                    clockLabel(at: context.date)
+                    clockLabel(at: context.date, formatter: formatter)
                 }
             } else {
-                clockLabel(at: .now)
+                clockLabel(at: .now, formatter: formatter)
             }
         }
         .onAppear { visible = true }
         .onDisappear { visible = false }
     }
 
-    private func clockLabel(at now: Date) -> some View {
+    private func clockLabel(at now: Date, formatter: DateComponentsFormatter) -> some View {
         let status = TimeSinceStatus(start: start, now: now)
         return VStack(alignment: .leading, spacing: 6) {
             if status.isScheduled {
@@ -37,13 +41,14 @@ struct ElapsedTimeLabel: View {
                 Text("Less than a minute")
                     .font(.title3).foregroundStyle(Color.kadoForeground)
             } else {
-                durationLabel(status.duration)
+                durationLabel(status.duration, formatter: formatter)
             }
         }
     }
 
-    private func durationLabel(_ duration: ElapsedDuration) -> some View {
-        ViewThatFits(in: .horizontal) {
+    private func durationLabel(_ duration: ElapsedDuration, formatter: DateComponentsFormatter) -> some View {
+        let spokenDuration = formatter.string(from: TimeInterval(duration.totalSeconds)) ?? ""
+        return ViewThatFits(in: .horizontal) {
             digits(duration, vertical: false)
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -59,7 +64,7 @@ struct ElapsedTimeLabel: View {
         }
         .monospacedDigit()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibleDuration(duration))
+        .accessibilityLabel(Text(verbatim: spokenDuration))
     }
 
     private func digits(_ duration: ElapsedDuration, vertical: Bool) -> some View {
@@ -88,11 +93,14 @@ struct ElapsedTimeLabel: View {
         .fixedSize(horizontal: true, vertical: false)
     }
 
-    private func accessibleDuration(_ value: ElapsedDuration) -> String {
+    private var durationFormatter: DateComponentsFormatter {
+        var localizedCalendar = calendar
+        localizedCalendar.locale = locale
         let formatter = DateComponentsFormatter()
+        formatter.calendar = localizedCalendar
         formatter.unitsStyle = .full
         formatter.allowedUnits = showsSeconds ? [.day, .hour, .minute, .second] : [.day, .hour, .minute]
         formatter.zeroFormattingBehavior = .pad
-        return formatter.string(from: Double(value.totalSeconds)) ?? ""
+        return formatter
     }
 }

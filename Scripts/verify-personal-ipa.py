@@ -17,8 +17,8 @@ def inspect(path: Path) -> dict:
         info = plistlib.loads(archive.read(root + "Info.plist"))
         assert info["CFBundleIdentifier"] == "com.n3mostudio.tendelm"
         assert info["CFBundleDisplayName"] == "Tendelm"
-        assert info["CFBundleShortVersionString"] == "1.0.12"
-        assert info["CFBundleVersion"] == "13"
+        assert info["CFBundleShortVersionString"] == "1.0.14", "Expected Tendelm 1.0.14"
+        assert info["CFBundleVersion"] == "20", "Expected Tendelm build 20"
         assert info["CFBundleSupportedPlatforms"] == ["iPhoneOS"]
         assert set(info["UIDeviceFamily"]) == {1, 2}
         assert not any(".xctest/" in n or "embedded.mobileprovision" in n for n in names)
@@ -49,6 +49,8 @@ def inspect(path: Path) -> dict:
             assert platforms == [2] and not encrypted
             if bundle != root:
                 assert metadata["CFBundleIdentifier"] == "com.n3mostudio.tendelm.TendelmWidgets"
+                assert metadata["CFBundleShortVersionString"] == info["CFBundleShortVersionString"], "Widget version differs from app"
+                assert metadata["CFBundleVersion"] == info["CFBundleVersion"], "Widget build differs from app"
             binaries.append({"bundle_id": metadata["CFBundleIdentifier"], "architecture": "arm64", "platform": "iOS device", "encrypted": encrypted})
         with path.open("rb") as source:
             digest = hashlib.file_digest(source, "sha256").hexdigest()

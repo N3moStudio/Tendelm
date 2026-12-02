@@ -41,15 +41,24 @@ final class TodaySplitLayoutTests: TendelmUITestCase {
         )
         XCTAssertTrue(water.isHittable, "The list should stay on screen beside the detail.")
 
-        // The row collapses to one element, so its + is reached by
-        // where it sits — the trailing end — rather than by name. The
-        // detail column's own increment is a different control.
-        let before = water.value as? String
-        water.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.5)).tap()
-        XCTAssertTrue(
-            waited(for: water, toChangeValueFrom: before),
-            "The row's + should still log in a selectable list; the row still reads \(before ?? "nil")."
-        )
+        // VoiceOver combines the header and its controls. Locate the separate
+        // drag handle and tap the middle of the 44-point + immediately left
+        // of it in this English layout. A percentage of the combined row
+        // can land on the drag handle itself.
+        let habitID = try XCTUnwrap(UUID(uuidString: String(water.identifier.dropFirst("today.row.".count))))
+        let grip = app.descendants(matching: .any).matching(identifier: "reorder.habit.\(habitID)").firstMatch
+        XCTAssertTrue(grip.waitForExistence(timeout: 5))
+        let rowFrame = water.frame
+        let increment = CGPoint(x: grip.frame.minX - 22, y: rowFrame.midY)
+        XCTAssertTrue(rowFrame.contains(increment), "The row's increment should be beside its reorder handle.")
+        XCTAssertTrue((water.value as? String)?.hasPrefix("5 of 8") == true)
+        water.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: increment.x - rowFrame.minX, dy: increment.y - rowFrame.minY))
+            .tap()
+
+        let updated = expectation(for: NSPredicate(format: "value BEGINSWITH %@", "6 of 8"), evaluatedWith: water)
+        wait(for: [updated], timeout: 10)
+        XCTAssertTrue(counterDetail.exists, "Quick logging should keep the selected detail open.")
     }
 
     @MainActor
@@ -61,13 +70,4 @@ final class TodaySplitLayoutTests: TendelmUITestCase {
             .firstMatch
     }
 
-    @MainActor
-    private func waited(for element: XCUIElement, toChangeValueFrom old: String?) -> Bool {
-        let deadline = Date().addingTimeInterval(10)
-        while Date() < deadline {
-            if element.value as? String != old { return true }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-        }
-        return false
-    }
 }

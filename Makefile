@@ -17,7 +17,7 @@
 #   make listing-creative  upload only the product page header and search asset
 #
 #   make deployment-check  confirm every target's deployment target is the app's floor
-#   make release-check confirm HEAD contains everything on origin/main
+#   make release-check confirm HEAD contains everything on origin/personal
 #   make archive       build a signed App Store archive
 #   make ipa           export that archive as an .ipa
 #   make testflight    archive, export and upload a build
@@ -278,17 +278,26 @@ deployment-check: ## Check every target's deployment target is the app's floor (
 # `git log ..origin/main` while the archive was built from a branch that predated the last
 # commit in that range. Two correct operations over two different ranges, and nothing compared
 # them. This does.
-release-check: deployment-check ## Check the working tree contains everything origin/main does
-	@git fetch --quiet origin main 2>/dev/null || true
-	@missing="$$(git log --oneline HEAD..origin/main)"; \
+release-check: deployment-check ## Check HEAD includes every commit on origin/personal
+	@git fetch --quiet --no-tags origin +refs/heads/personal:refs/remotes/origin/personal || { \
+		echo "Release check could not fetch origin/personal." >&2; \
+		exit 1; \
+	}
+	@missing="$$(git log --oneline HEAD..refs/remotes/origin/personal --)" || { \
+		echo "Release check could not compare HEAD with origin/personal." >&2; \
+		exit 1; \
+	}; \
 	if [ -n "$$missing" ]; then \
-		echo "HEAD is missing commits that are on origin/main:"; \
+		echo "HEAD is missing commits that are on origin/personal:"; \
 		echo "$$missing" | sed 's/^/  /'; \
-		echo "The release notes are written from that range — a build from here would not"; \
-		echo "contain what they promise. Merge origin/main, or pass SKIP_RELEASE_CHECK=1."; \
-		[ -n "$(SKIP_RELEASE_CHECK)" ] || exit 1; \
+		if [ "$(SKIP_RELEASE_CHECK)" != 1 ]; then \
+			echo "Merge origin/personal, or pass SKIP_RELEASE_CHECK=1 to proceed anyway."; \
+			exit 1; \
+		fi; \
+		echo "Proceeding with SKIP_RELEASE_CHECK=1."; \
+	else \
+		echo "HEAD contains everything on origin/personal."; \
 	fi
-	@test -n "$(SKIP_RELEASE_CHECK)" || echo "HEAD contains everything on origin/main."
 
 archive: release-check ## Build a signed App Store archive
 	@$(MAKE) --no-print-directory asc-credentials

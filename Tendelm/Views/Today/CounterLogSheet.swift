@@ -24,6 +24,7 @@ struct CounterLogSheet: View {
     /// lookup; nil before first render. Matches `TimerLogSheet`.
     @State private var text: String?
     @State private var saveTick = 0
+    @State private var showSaveError = false
 
     /// The most a day can hold. Not a product limit any more — the
     /// stepper's `max(target * 4, 100)` capped what was worth tapping
@@ -104,6 +105,11 @@ struct CounterLogSheet: View {
             // iPad and hardware keyboards.
             .onSubmit { save() }
             .sensoryFeedback(.success, trigger: saveTick)
+            .alert("Couldn't save log", isPresented: $showSaveError) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("Your change wasn’t saved. Try again.")
+            }
             .onAppear {
                 if text == nil { text = entry.text(for: todayValue()) }
             }
@@ -119,14 +125,18 @@ struct CounterLogSheet: View {
 
     private func save() {
         guard let value else { return }
-        CompletionLogger(calendar: calendar).setCounter(
-            for: habit,
-            on: dayBoundary.loggingInstant(for: .now, on: today),
-            to: Double(value),
-            in: modelContext
-        )
-        try? modelContext.save()
-        WidgetReloader.reloadAll(using: modelContext)
+        let instant = dayBoundary.loggingInstant(for: .now, on: today)
+        let logger = CompletionLogger(calendar: calendar)
+        do {
+            try logger.saveChanges(for: habit, on: instant, in: modelContext) {
+                logger.setCounter(
+                    for: habit, on: instant, to: Double(value), in: modelContext
+                )
+            }
+        } catch {
+            showSaveError = true
+            return
+        }
         saveTick += 1
         dismiss()
     }

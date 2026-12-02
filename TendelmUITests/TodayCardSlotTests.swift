@@ -1,12 +1,6 @@
 import XCTest
 
-/// Today's bottom slot holds one card at a time: the Appearance
-/// announcement, or the tip nudge, never both.
-///
-/// `TodayCardTests` in the unit suite pins the rule; this pins that
-/// Today follows it — that the two cards really are drawn from one
-/// slot, that the announcement's button reaches Appearance, and that
-/// coming back from there doesn't uncover the tip nudge.
+/// Today's announcement leads to Appearance and can be dismissed permanently.
 final class TodayCardSlotTests: TendelmUITestCase {
 
     private func openButton(in app: XCUIApplication) -> XCUIElement {
@@ -17,8 +11,6 @@ final class TodayCardSlotTests: TendelmUITestCase {
         app.buttons[AccessibilityID.Today.tipNudgeTipButton].firstMatch
     }
 
-    /// Both due at once — an existing user on their first launch after
-    /// the update. The announcement takes the slot.
     @MainActor
     func testAnnouncementTakesTheSlotAndOpensAppearance() {
         let app = launchApp(seedProduction: true, appearanceAnnouncement: true, tipNudgeReady: true)
@@ -27,29 +19,25 @@ final class TodayCardSlotTests: TendelmUITestCase {
         let open = openButton(in: app)
         scrollTo(open, in: app)
         scrollClearOfTabBar(open, in: app)
-        XCTAssertFalse(tipButton(in: app).exists, "The tip nudge must not share the slot.")
+        XCTAssertFalse(tipButton(in: app).exists, "The personal edition should hide the tip nudge.")
         capture(app, "today-appearance-announcement")
 
         open.tap()
-        let firstTheme = app.descendants(matching: .any)
-            .matching(identifier: AccessibilityID.Settings.habitThemeRow("kado"))
-            .firstMatch
+        let display = app.segmentedControls["appearance.display"]
         XCTAssertTrue(
-            firstTheme.waitForExistence(timeout: 10),
+            display.waitForExistence(timeout: 10),
             "Open Appearance should open the Appearance screen."
         )
         capture(app, "today-appearance-sheet")
 
         app.buttons["Close"].firstMatch.tap()
         waitForTodayRows(in: app)
-        // Gone for good once Appearance has been seen, and the tip
-        // nudge waits until tomorrow rather than taking its place.
         XCTAssertFalse(openButton(in: app).exists, "Opening Appearance should retire the card.")
-        XCTAssertFalse(tipButton(in: app).exists, "The tip nudge must wait a day.")
+        XCTAssertFalse(tipButton(in: app).exists, "The personal edition should hide the tip nudge.")
     }
 
     @MainActor
-    func testNotNowPutsTheAnnouncementAwayWithoutUncoveringTheTip() {
+    func testNotNowRetiresTheAppearanceAnnouncement() {
         let app = launchApp(seedProduction: true, appearanceAnnouncement: true, tipNudgeReady: true)
         waitForTodayRows(in: app)
 
@@ -61,18 +49,15 @@ final class TodayCardSlotTests: TendelmUITestCase {
         XCTAssertTrue(
             hide.waitForNonExistence(timeout: 5), "Not now should take the card away."
         )
-        XCTAssertFalse(tipButton(in: app).exists, "The tip nudge must wait a day.")
+        XCTAssertFalse(tipButton(in: app).exists, "The personal edition should hide the tip nudge.")
     }
 
-    /// The announcement long since put away: the slot is the tip
-    /// nudge's again.
     @MainActor
-    func testTipNudgeHasTheSlotOnceTheAnnouncementIsLongGone() {
+    func testRetiredAppearanceAnnouncementLeavesNoTipCard() {
         let app = launchApp(seedProduction: true, tipNudgeReady: true)
         waitForTodayRows(in: app)
-
-        let tip = tipButton(in: app)
-        scrollTo(tip, in: app)
+        for _ in 0..<3 { app.swipeUp(velocity: .slow) }
         XCTAssertFalse(openButton(in: app).exists)
+        XCTAssertFalse(tipButton(in: app).exists, "Even a due tip must stay hidden in the personal edition.")
     }
 }

@@ -1,0 +1,224 @@
+name: Simulator regression
+on:
+  workflow_dispatch:
+  push:
+    branches: [personal]
+    paths:
+      - 'Makefile'
+      - 'Tendelm/**'
+      - 'TendelmTests/**'
+      - 'TendelmUITests/**'
+      - 'TendelmWidgets/**'
+      - 'Tendelm.xcodeproj/**'
+      - 'Packages/**'
+      - 'Scripts/check-settings.sh'
+      - 'Scripts/package-personal.sh'
+      - 'Scripts/verify-personal-ipa.py'
+      - 'Scripts/simulator-regression.py'
+      - '.github/workflows/simulator-regression.yml'
+  pull_request:
+    branches: [personal]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'Makefile'
+      - 'Tendelm/**'
+      - 'TendelmTests/**'
+      - 'TendelmUITests/**'
+      - 'TendelmWidgets/**'
+      - 'Tendelm.xcodeproj/**'
+      - 'Packages/**'
+      - 'Scripts/check-settings.sh'
+      - 'Scripts/package-personal.sh'
+      - 'Scripts/verify-personal-ipa.py'
+      - 'Scripts/simulator-regression.py'
+      - '.github/workflows/simulator-regression.yml'
+permissions:
+  contents: read
+concurrency:
+  group: simulator-regression-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  preflight:
+    name: Validate test plan and packaging scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m py_compile Scripts/simulator-regression.py Scripts/verify-personal-ipa.py
+      - run: bash -n Scripts/package-personal.sh
+      - name: Check that every enabled UI test belongs to a journey
+        run: |
+          python3 - <<'PY'
+          import runpy
+          from pathlib import Path
+          driver = runpy.run_path('Scripts/simulator-regression.py')
+          plan = driver['plan_from_identifiers'](driver['discover_ui_tests'](Path('TendelmUITests')))
+          for name, tests in plan['shards'].items():
+              print(f'{name}: {len(tests)} tests')
+          PY
+
+  simulator-products:
+    needs: preflight
+    name: Build simulator test products
+    runs-on: macos-26
+    timeout-minutes: 40
+    outputs:
+      phone_matrix: ${{ steps.prepare.outputs.phone_matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
+      - name: Build and plan test shards
+        id: prepare
+        run: python3 Scripts/simulator-regression.py prepare "$RUNNER_TEMP/DerivedData" "$RUNNER_TEMP/preparation"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: simulator-test-products
+          path: ${{ runner.temp }}/preparation/simulator-products.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: simulator-test-plan
+          path: |
+            ${{ runner.temp }}/preparation/*.json
+            ${{ runner.temp }}/preparation/*.log
+            ${{ runner.temp }}/preparation/*.txt
+          retention-days: 7
+
+  app-journeys:
+    name: iPhone user journeys (${{ matrix.name }})
+    needs: simulator-products
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.simulator-products.outputs.phone_matrix) }}
+    runs-on: macos-26
+    timeout-minutes: 82
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
+      - uses: actions/download-artifact@v4
+        with:
+          name: simulator-test-products
+          path: ${{ runner.temp }}/simulator-products
+      - name: Run a serial journey shard
+        env:
+          SHARD: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          tar -xzf "$RUNNER_TEMP/simulator-products/simulator-products.tar.gz" -C "$RUNNER_TEMP/simulator-products"
+          python3 Scripts/simulator-regression.py "$SHARD" "$RUNNER_TEMP/simulator-products" "$RUNNER_TEMP/evidence"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: app-journey-results-${{ matrix.name }}
+          path: ${{ runner.temp }}/evidence
+          retention-days: 7
+
+  release-checks:
+    name: Simulator release checks (${{ matrix.name }})
+    needs: simulator-products
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [unit, ipad]
+    runs-on: macos-26
+    timeout-minutes: 82
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
+      - uses: actions/download-artifact@v4
+        with:
+          name: simulator-test-products
+          path: ${{ runner.temp }}/simulator-products
+      - name: Run unit tests or iPad journeys
+        env:
+          SHARD: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          tar -xzf "$RUNNER_TEMP/simulator-products/simulator-products.tar.gz" -C "$RUNNER_TEMP/simulator-products"
+          python3 Scripts/simulator-regression.py "$SHARD" "$RUNNER_TEMP/simulator-products" "$RUNNER_TEMP/evidence"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-test-evidence-${{ matrix.name }}
+          path: ${{ runner.temp }}/evidence
+          retention-days: 7
+
+  ipa:
+    needs: preflight
+    name: Build and inspect personal IPA
+    runs-on: macos-26-intel
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
+      - run: bash Scripts/package-personal.sh
+      - name: Name the verified IPA for download
+        id: download
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import shutil
+          from pathlib import Path
+          ipa, = Path.cwd().glob(".build-personal-*/*.ipa")
+          inspection = json.loads((ipa.parent / "package-inspection.json").read_text())
+          download = Path(os.environ["RUNNER_TEMP"]) / f"{ipa.stem}-build-{inspection['build']}.ipa"
+          shutil.copyfile(ipa, download)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"path={download}", file=output)
+          PY
+      - uses: actions/upload-artifact@v7
+        with:
+          archive: false
+          if-no-files-found: error
+          path: ${{ steps.download.outputs.path }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: package-evidence
+          include-hidden-files: true
+          path: |
+            .build-personal-*/*.log
+            .build-personal-*/*.json
+          retention-days: 7
+
+  results:
+    name: Test and build summary
+    if: always()
+    needs: [preflight, simulator-products, app-journeys, release-checks, ipa]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Summarize every simulator and build job
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json"
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          pages = json.loads((Path(os.environ["RUNNER_TEMP"]) / "jobs.json").read_text())
+          jobs = [j for page in pages for j in page["jobs"] if j["name"] != "Test and build summary"]
+          passed = bool(jobs) and all(job.get("conclusion") == "success" for job in jobs)
+          url = f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as report:
+              print("## Tendelm verification\n", file=report)
+              print("All automated checks passed.\n" if passed else "Some checks failed or could not finish.\n", file=report)
+              print("| Check | Result |\n| --- | --- |", file=report)
+              for job in jobs:
+                  print(f"| [{job['name']}]({job['html_url']}) | {job.get('conclusion') or job['status']} |", file=report)
+              print(f"\n[Download the unsigned IPA and test evidence from this run]({url}#artifacts).", file=report)
+              print("\nPhysical-device checks cover personal signing and upgrades, shared widget data, haptics, and third-party Files providers.", file=report)
+          if not passed:
+              raise SystemExit(1)
+          PY

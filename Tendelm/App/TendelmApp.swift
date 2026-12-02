@@ -124,6 +124,9 @@ struct TendelmApp: App {
         // Before anything opens a `ModelContainer`: a run that asked for
         // a clean slate needs the store files gone first.
         UITestSupport.applyLaunchArguments()
+        #if targetEnvironment(simulator)
+        NativeFilesFixtures.stageIfRequested()
+        #endif
         #endif
         DevModeDefaults.migrateFromStandardIfNeeded()
         TendelmFont.register()

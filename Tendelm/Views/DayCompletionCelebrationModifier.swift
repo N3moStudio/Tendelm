@@ -29,6 +29,15 @@ struct DayCompletionCelebrationModifier: ViewModifier {
         let startedAt: Date
     }
 
+    private var visibleDuration: TimeInterval {
+        #if DEBUG
+        // A loaded simulator can finish synthesizing a tap after the
+        // burst has already ended. Keep the real overlay observable.
+        if UITestSupport.holdsDayCompletionCelebration { return 30 }
+        #endif
+        return ConfettiView.duration
+    }
+
     func body(content: Content) -> some View {
         content
             .overlay {
@@ -56,7 +65,7 @@ struct DayCompletionCelebrationModifier: ViewModifier {
             }
             .task(id: run?.id) {
                 guard run != nil else { return }
-                guard (try? await Task.sleep(for: .seconds(ConfettiView.duration))) != nil else {
+                guard (try? await Task.sleep(for: .seconds(visibleDuration))) != nil else {
                     return
                 }
                 withAnimation(reduceMotion ? nil : TendelmMotion.slow) {

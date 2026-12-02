@@ -65,6 +65,8 @@ nonisolated enum UITestSupport {
         /// listing image, where it covers the frequency and type
         /// options the shot exists to show.
         static let suppressNameAutoFocus = "-uiTestSuppressNameAutoFocus"
+        /// Leave the celebration visible while XCTest makes its next UI query.
+        static let holdDayCompletionCelebration = "-uiTestHoldDayCompletionCelebration"
         /// Backdate the tip nudge's first-launch marker so the app
         /// starts old enough to show it. Without this the nudge is a
         /// week away from any fresh launch, which no test and no visual
@@ -134,6 +136,11 @@ nonisolated enum UITestSupport {
     static var suppressesNameAutoFocus: Bool {
         isRunningUITests
             && ProcessInfo.processInfo.arguments.contains(Argument.suppressNameAutoFocus)
+    }
+
+    static var holdsDayCompletionCelebration: Bool {
+        isRunningUITests
+            && ProcessInfo.processInfo.arguments.contains(Argument.holdDayCompletionCelebration)
     }
 
     /// Whether the app is being driven by the UI suite.

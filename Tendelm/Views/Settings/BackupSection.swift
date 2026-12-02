@@ -20,9 +20,16 @@ struct BackupSettingsContainer<Content: View>: View {
 
     @AppStorage("lastExportAt") private var lastExportAt: Double = 0
 
-    @State private var isShowingImporter = false
+    @State private var fileSelection = NativeFilesSelection()
+    @State private var importTask: Task<Void, Never>?
+    @State private var importRequest: UUID?
+    private var isShowingImporter: Bool {
+        if case .files = presentedSheet { return true }
+        return fileSelection.pickedURL != nil || importRequest != nil
+    }
     @State private var isExporting = false
     @State private var exportTask: Task<Void, Never>?
+    @State private var shareError: String?
 
     // One slot each for the presented sheet and alert. The states are
     // mutually exclusive, and stacking a modifier per case (this view
@@ -34,20 +41,43 @@ struct BackupSettingsContainer<Content: View>: View {
     var body: some View {
         // This is one fixed section; erasure lets the caller compose its Form.
         content(AnyView(section))
-        .onDisappear { exportTask?.cancel() }
-        .fileImporter(
-            isPresented: $isShowingImporter,
-            allowedContentTypes: [.json, .commaSeparatedText]
-        ) { result in
-            handleFileImport(result)
+        .onDisappear {
+            exportTask?.cancel()
+            importTask?.cancel()
+            importRequest = nil
+            fileSelection = NativeFilesSelection()
         }
-        .sheet(item: $presentedSheet) { sheet in
+        .sheet(item: $presentedSheet, onDismiss: finishSheet) { sheet in
             switch sheet {
+            case .files(let request):
+                NativeFilesPicker(onPick: { url in
+                    guard fileSelection.select(url, request: request) else { return }
+                    if case .files = presentedSheet { presentedSheet = nil }
+                    readPickedBackup()
+                }, onCancel: {
+                    guard fileSelection.cancel(request: request) else { return }
+                    if case .files = presentedSheet { presentedSheet = nil }
+                })
+                .ignoresSafeArea()
             case .helper(let site):
                 ImportHelperBrowser(site: site)
             case .share(let url):
-                ShareSheet(activityItems: [url])
-                    .ignoresSafeArea()
+                ShareSheet(activityItems: [url]) { completed, error in
+                    if completed, error == nil {
+                        lastExportAt = Date.now.timeIntervalSince1970
+                        // A completed activity may still refer to the temporary file.
+                    } else {
+                        BackupFileWriter.removeTemporaryBackup(at: url)
+                    }
+                    // UIKit can finish before or after SwiftUI dismisses its sheet.
+                    if case .share(let activeURL) = presentedSheet, activeURL == url {
+                        shareError = error?.localizedDescription
+                        presentedSheet = nil
+                    } else if let error, presentedSheet == nil {
+                        presentedAlert = .exportFailed(error.localizedDescription)
+                    }
+                }
+                .ignoresSafeArea()
             case .confirmImport(let document, let summary):
                 ImportConfirmSheet(
                     summary: summary,
@@ -73,7 +103,7 @@ struct BackupSettingsContainer<Content: View>: View {
     private var section: some View {
         Group {
             Section {
-                Button { isShowingImporter = true } label: {
+                Button { presentedSheet = .files(fileSelection.begin()) } label: {
                     SettingsRow(title: "Choose backup file", symbol: "doc")
                 }
                 .disabled(isExporting || presentedSheet != nil || isShowingImporter)
@@ -106,10 +136,14 @@ struct BackupSettingsContainer<Content: View>: View {
                     Button("JSON", systemImage: "curlybraces") { performExport(format: .json) }
                     Button("CSV", systemImage: "tablecells") { performExport(format: .csv) }
                 } label: { SettingsRow(title: "Export backup", symbol: "square.and.arrow.up") }
-                    .disabled(isExporting || presentedSheet != nil)
+                    .disabled(isExporting || presentedSheet != nil || isShowingImporter)
+                    .accessibilityIdentifier("backup.export")
                 if isExporting { TendelmProgressLabel(title: "Preparing backup…") }
                 if lastExportAt > 0 {
-                    Text("Last export: \(lastExportDisplay)").font(.footnote).foregroundStyle(Color.kadoForegroundSecondary)
+                    Text("Last export: \(lastExportDisplay)")
+                        .font(.footnote)
+                        .foregroundStyle(Color.kadoForegroundSecondary)
+                        .accessibilityIdentifier("backup.lastExport")
                 }
             } header: { Text("Export a backup") }
             footer: { Text("Save your habits, daily history and time-since trackers together.") }
@@ -141,7 +175,7 @@ struct BackupSettingsContainer<Content: View>: View {
     }
 
     private func performExport(format: BackupFormat) {
-        guard !isExporting else { return }
+        guard !isExporting, presentedSheet == nil else { return }
         isExporting = true
         exportTask = Task {
             defer { isExporting = false }
@@ -149,14 +183,31 @@ struct BackupSettingsContainer<Content: View>: View {
                 let document = try exporter.export(from: modelContext)
                 let filename = "tendelm-backup-\(Self.filenameDate(from: .now)).\(format.fileExtension)"
                 let url = try await BackupFileWriter.write(document, format: format, filename: filename)
-                try Task.checkCancellation()
-                lastExportAt = Date.now.timeIntervalSince1970
+                guard !Task.isCancelled else {
+                    BackupFileWriter.removeTemporaryBackup(at: url)
+                    return
+                }
                 presentedSheet = .share(url)
             } catch is CancellationError {
                 return
             } catch {
                 presentedAlert = .exportFailed(error.localizedDescription)
             }
+        }
+    }
+
+    private func readPickedBackup() {
+        if let url = fileSelection.takeSelection() {
+            readBackup(url)
+        }
+    }
+
+    private func finishSheet() {
+        fileSelection.didDismiss()
+        readPickedBackup()
+        if let error = shareError {
+            presentedAlert = .exportFailed(error)
+            shareError = nil
         }
     }
 
@@ -183,43 +234,66 @@ struct BackupSettingsContainer<Content: View>: View {
 
     private func prepareImport(_ data: Data, format: BackupFormat) {
         do {
-            let document: BackupDocument
-            switch format {
-            case .json: document = try importer.parse(data: data)
-            case .csv: document = try CSVBackupCoder().decode(data)
-            }
-            let summary = try importer.summary(for: document, in: modelContext)
-            presentedSheet = .confirmImport(document: document, summary: summary)
-        } catch BackupError.invalidJSON { presentedAlert = .importFailed(.invalidJSON) }
-        catch BackupError.invalidCSV { presentedAlert = .importFailed(.invalidCSV) }
-        catch BackupError.malformedRow(let line) { presentedAlert = .importFailed(.malformedRow(line: line)) }
-        catch BackupError.unsupportedVersion { presentedAlert = .importFailed(.unsupportedVersion) }
-        catch { presentedAlert = .importFailed(.readFailed) }
+            try reviewImport(Self.decodeBackup(data, format: format, importer: importer))
+        } catch {
+            presentImportError(error)
+        }
     }
 
-    private func handleFileImport(_ result: Result<URL, Error>) {
-        switch result {
-        case .failure:
-            presentedAlert = .importFailed(.readFailed)
-        case .success(let url):
-            let didStartAccess = url.startAccessingSecurityScopedResource()
-            defer { if didStartAccess { url.stopAccessingSecurityScopedResource() } }
+    private func reviewImport(_ document: BackupDocument) throws {
+        let summary = try importer.summary(for: document, in: modelContext)
+        presentedSheet = .confirmImport(document: document, summary: summary)
+    }
 
-            let data: Data
+    private func readBackup(_ url: URL) {
+        importTask?.cancel()
+        let request = UUID()
+        let importer = importer
+        importRequest = request
+        importTask = Task {
+            defer { if importRequest == request { importRequest = nil } }
             do {
-                data = try Data(contentsOf: url)
+                let document = try await Self.readBackupDocument(url, importer: importer)
+                try Task.checkCancellation()
+                guard request == importRequest else { return }
+                try reviewImport(document)
             } catch {
-                presentedAlert = .importFailed(.readFailed)
-                return
+                guard !Task.isCancelled, importRequest == request else { return }
+                presentImportError(error)
             }
-
-            // The extension is a hint — some file providers rename on
-            // export — so fall back to sniffing the contents.
-            let format = BackupFormat.detect(pathExtension: url.pathExtension)
-                ?? BackupFormat.sniff(data)
-
-            prepareImport(data, format: format)
         }
+    }
+
+    @concurrent
+    nonisolated private static func readBackupDocument(_ url: URL, importer: any BackupImporting) async throws -> BackupDocument {
+        let data = try await ImportFileReader.read(url, maximumBytes: ImportFileReader.backupMaximumBytes)
+        try Task.checkCancellation()
+        let format = BackupFormat.detect(pathExtension: url.pathExtension) ?? BackupFormat.sniff(data)
+        return try decodeBackup(data, format: format, importer: importer)
+    }
+
+    nonisolated private static func decodeBackup(_ data: Data, format: BackupFormat, importer: any BackupImporting) throws -> BackupDocument {
+        switch format {
+        case .json: try importer.parse(data: data)
+        case .csv: try CSVBackupCoder().decode(data)
+        }
+    }
+
+    private func presentImportError(_ error: Error) {
+        let failure: ImportFailure
+        if let backupError = error as? BackupError {
+            switch backupError {
+            case .invalidJSON: failure = .invalidJSON
+            case .invalidCSV: failure = .invalidCSV
+            case .malformedRow(let line): failure = .malformedRow(line: line)
+            case .unsupportedVersion: failure = .unsupportedVersion
+            }
+        } else if (error as? CocoaError)?.code == .fileReadTooLarge {
+            failure = .tooLarge
+        } else {
+            failure = .readFailed
+        }
+        presentedAlert = .importFailed(failure)
     }
 
     private func commitImport(_ document: BackupDocument) {
@@ -263,6 +337,9 @@ private struct ImportConfirmSheet: View {
                 }
                 if summary.totalTrackers > 0 {
                     Section {
+                        if summary.updatedTrackers > 0 {
+                            Text("Matching trackers use the backup’s reset history. Resets missing from the backup will be removed from those trackers.")
+                        }
                         labelRow(title: "Time since", total: summary.totalTrackers, new: summary.newTrackers, updated: summary.updatedTrackers)
                     }
                 }
@@ -287,7 +364,7 @@ private struct ImportConfirmSheet: View {
         HStack {
             Text(title)
             Spacer()
-            Text("\(total) (\(new) new, \(updated) updated)")
+            Text("\(total) (\(new) new, \(updated) matching)")
                 .foregroundStyle(Color.kadoForegroundSecondary)
                 .monospacedDigit()
         }
@@ -298,12 +375,14 @@ private struct ImportConfirmSheet: View {
 
 /// Every sheet this section can present, in one slot.
 private enum PresentedSheet: Identifiable {
+    case files(UUID)
     case helper(ImportHelperSite)
     case share(URL)
     case confirmImport(document: BackupDocument, summary: ImportSummary)
 
     var id: String {
         switch self {
+        case .files(let request): return "files-\(request)"
         case .helper(let site): return "helper-\(site.rawValue)"
         case .share(let url): return "share-\(url.absoluteString)"
         case .confirmImport: return "confirmImport"
@@ -358,6 +437,7 @@ private enum ImportFailure {
     case invalidCSV
     case malformedRow(line: Int)
     case unsupportedVersion
+    case tooLarge
     case readFailed
 
     var id: String {
@@ -366,6 +446,7 @@ private enum ImportFailure {
         case .invalidCSV: return "invalidCSV"
         case .malformedRow(let line): return "malformedRow-\(line)"
         case .unsupportedVersion: return "unsupportedVersion"
+        case .tooLarge: return "tooLarge"
         case .readFailed: return "readFailed"
         }
     }
@@ -376,6 +457,7 @@ private enum ImportFailure {
         case .invalidCSV: return "Not a Tendelm CSV export"
         case .malformedRow: return "Malformed row"
         case .unsupportedVersion: return "Newer Tendelm version"
+        case .tooLarge: return "Backup is too large"
         case .readFailed: return "Couldn't read file"
         }
     }
@@ -390,6 +472,8 @@ private enum ImportFailure {
             return "Line \(line) doesn't have the expected number of columns."
         case .unsupportedVersion:
             return "This backup was created by a newer Tendelm version. Update Tendelm to import."
+        case .tooLarge:
+            return "Choose a Tendelm backup file up to 32 MB."
         case .readFailed:
             return "The file couldn't be read. Try a different file."
         }
@@ -400,9 +484,15 @@ private enum ImportFailure {
 
 private struct ShareSheet: UIViewControllerRepresentable {
     let activityItems: [Any]
+    let onCompletion: @MainActor @Sendable (Bool, (any Error)?) -> Void
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: activityItems, applicationActivities: nil)
+        let controller = UIActivityViewController(activityItems: activityItems, applicationActivities: nil)
+        let onCompletion = onCompletion
+        controller.completionWithItemsHandler = { @Sendable _, completed, _, error in
+            Task { @MainActor in onCompletion(completed, error) }
+        }
+        return controller
     }
 
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}

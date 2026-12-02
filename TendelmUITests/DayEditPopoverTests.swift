@@ -120,7 +120,7 @@ final class DayEditPopoverTests: TendelmUITestCase {
         waitForTodayRows(in: app)
         openCounterHabitDetail(in: app)
 
-        openDayEditPopover(daysAgo: 2, in: app)
+        let day = openDayEditPopover(daysAgo: 2, in: app)
         typeNote("Done saves this", in: app)
         app.buttons[AccessibilityID.DayEdit.noteDone].tap()
 
@@ -128,7 +128,7 @@ final class DayEditPopoverTests: TendelmUITestCase {
             app.staticTexts[AccessibilityID.DayEdit.value].waitForNonExistence(timeout: 5),
             "Done should close the popover."
         )
-        assertNoteReads("Done saves this", onDaysAgo: 2, in: app)
+        assertNoteReads("Done saves this", onCalendarDay: day, in: app)
     }
 
     /// Closing the popover any other way keeps the draft too. Done was
@@ -141,7 +141,7 @@ final class DayEditPopoverTests: TendelmUITestCase {
         waitForTodayRows(in: app)
         openCounterHabitDetail(in: app)
 
-        openDayEditPopover(daysAgo: 2, in: app)
+        let day = openDayEditPopover(daysAgo: 2, in: app)
         typeNote("Tapped away from", in: app)
         app.otherElements["PopoverDismissRegion"].firstMatch.tap()
 
@@ -149,7 +149,7 @@ final class DayEditPopoverTests: TendelmUITestCase {
             app.staticTexts[AccessibilityID.DayEdit.value].waitForNonExistence(timeout: 5),
             "A tap outside should close the popover."
         )
-        assertNoteReads("Tapped away from", onDaysAgo: 2, in: app)
+        assertNoteReads("Tapped away from", onCalendarDay: day, in: app)
     }
 
     // MARK: - Driving
@@ -167,14 +167,14 @@ final class DayEditPopoverTests: TendelmUITestCase {
         field.typeText(text)
     }
 
-    /// Reopens the day and reads the note field, which a day with a
-    /// note opens expanded.
+    /// Reopens the cell in the month already displayed. A popover
+    /// dismissal leaves the detail’s calendar on that month.
     @MainActor
     private func assertNoteReads(
-        _ text: String, onDaysAgo daysAgo: Int, in app: XCUIApplication,
+        _ text: String, onCalendarDay day: Int, in app: XCUIApplication,
         file: StaticString = #filePath, line: UInt = #line
     ) {
-        openDayEditPopover(daysAgo: daysAgo, in: app)
+        tapCalendarDay(day, in: app)
         let field = noteField(in: app)
         XCTAssertTrue(
             field.waitForExistence(timeout: 10),
@@ -208,9 +208,14 @@ final class DayEditPopoverTests: TendelmUITestCase {
             previous.tap()
         }
         let day = calendar.component(.day, from: target)
+        tapCalendarDay(day, in: app)
+        return day
+    }
+
+    @MainActor
+    private func tapCalendarDay(_ day: Int, in app: XCUIApplication) {
         let cell = app.descendants(matching: .any)[AccessibilityID.HabitDetail.calendarDay(day)]
         scrollTo(cell, in: app)
         cell.tap()
-        return day
     }
 }

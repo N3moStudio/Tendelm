@@ -7,7 +7,13 @@ struct ExternalImportView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.modelContext) private var context
     @Environment(\.calendar) private var calendar
-    @State private var showsPicker = false
+    private struct FilesRequest: Identifiable {
+        let id: UUID
+    }
+
+    @State private var pickerRequest: FilesRequest?
+    @State private var fileSelection = NativeFilesSelection()
+    private var showsPicker: Bool { pickerRequest != nil || fileSelection.pickedURL != nil }
     @State private var helper: ImportHelperSite?
     @State private var isReading = false
     @State private var readTask: Task<Void, Never>?
@@ -25,8 +31,8 @@ struct ExternalImportView: View {
                     .font(.headline)
                 Text("Choose or paste a daily export from Streaks or Habitify. You'll see a preview before anything is added.")
                     .foregroundStyle(Color.kadoForegroundSecondary)
-                Button("Choose a file", systemImage: "doc") { showsPicker = true }
-                    .disabled(isReading || helper != nil)
+                Button("Choose a file", systemImage: "doc") { pickerRequest = FilesRequest(id: fileSelection.begin()) }
+                    .disabled(isReading || showsPicker || helper != nil)
                     .accessibilityIdentifier("externalImport.choose")
                 let pasteLayout = typeSize.isAccessibilitySize
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
@@ -55,8 +61,10 @@ struct ExternalImportView: View {
             if needsDateOrder {
                 Section {
                     Button("Month / day / year — 06/15/2025") { reparse(.monthFirst) }
+                        .disabled(isReading || showsPicker)
                         .accessibilityIdentifier("externalImport.monthFirst")
                     Button("Day / month / year — 15/06/2025") { reparse(.dayFirst) }
+                        .disabled(isReading || showsPicker)
                         .accessibilityIdentifier("externalImport.dayFirst")
                 } header: { Text("How are dates written in this file?") }
                 footer: { Text("Both orders fit these dates. Choose the one your old app used.") }
@@ -92,11 +100,13 @@ struct ExternalImportView: View {
                     }
                     if summary.hasAdditions {
                         Button("Import history", systemImage: "arrow.down.doc") { commit(document) }
+                            .disabled(isReading || showsPicker)
                             .accessibilityIdentifier("externalImport.confirm")
                     } else {
                         Text("This history is already in Tendelm.")
                     }
                     Button("Cancel", role: .cancel) { clearPreview() }
+                        .disabled(isReading || showsPicker)
                         .accessibilityIdentifier("externalImport.cancel")
                 }
                 .listRowBackground(Color.kadoBackgroundSecondary)
@@ -127,17 +137,25 @@ struct ExternalImportView: View {
         .navigationTitle("Import history")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $helper) { ImportHelperBrowser(site: $0) }
-        .fileImporter(isPresented: $showsPicker, allowedContentTypes: [.commaSeparatedText, .plainText, .json]) { result in
-            switch result {
-            case .success(let url): load(url)
-            case .failure(let error):
-                if (error as NSError).code != NSUserCancelledError { showError(error) }
-            }
+        .sheet(item: $pickerRequest, onDismiss: finishPicker) { request in
+            NativeFilesPicker(onPick: { url in
+                guard fileSelection.select(url, request: request.id) else { return }
+                pickerRequest = nil
+                openPickedFile()
+            }, onCancel: {
+                guard fileSelection.cancel(request: request.id) else { return }
+                pickerRequest = nil
+            })
+            .ignoresSafeArea()
         }
         .alert(messageTitle, isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(message ?? "") }
-        .onDisappear { readTask?.cancel() }
+        .onDisappear {
+            readTask?.cancel()
+            pickerRequest = nil
+            fileSelection = NativeFilesSelection()
+        }
     }
 
     private func paste(_ strings: [String]) {
@@ -159,25 +177,36 @@ struct ExternalImportView: View {
         } catch { showError(error) }
     }
 
-    private func load(_ url: URL) {
-        readTask?.cancel()
-        clearPreview()
+    private func finishPicker() {
+        fileSelection.didDismiss()
+        openPickedFile()
+    }
+
+    private func openPickedFile() {
+        guard !isReading, let url = fileSelection.takeSelection() else { return }
         isReading = true
         readTask = Task {
             defer { isReading = false }
             do {
                 let data = try await ExternalImportFileReader.read(url)
                 try Task.checkCancellation()
-                pendingData = data
-                try await prepare(data, order: .automatic)
-            } catch is CancellationError { return }
-            catch ExternalImportError.needsDateOrder { needsDateOrder = true }
-            catch { pendingData = nil; showError(error) }
+                do {
+                    try await prepare(data, order: .automatic)
+                } catch ExternalImportError.needsDateOrder {
+                    try Task.checkCancellation()
+                    clearPreview()
+                    pendingData = data
+                    needsDateOrder = true
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                showError(error)
+            }
         }
     }
 
     private func reparse(_ order: ImportDateOrder) {
-        guard let data = pendingData, !isReading else { return }
+        guard let data = pendingData, !isReading, !showsPicker else { return }
         needsDateOrder = false
         isReading = true
         readTask = Task {
@@ -192,12 +221,14 @@ struct ExternalImportView: View {
         let parsed = try await ExternalImportFileReader.parse(data, dateOrder: order, calendar: calendar)
         try Task.checkCancellation()
         let preview = try ExternalHabitImporter().summary(for: parsed, in: context, calendar: calendar)
+        needsDateOrder = false
         document = parsed
         summary = preview
         pendingData = nil
     }
 
     private func commit(_ document: ExternalHabitImport) {
+        guard !isReading, !showsPicker else { return }
         do {
             let result = try ExternalHabitImporter().apply(document, to: context, calendar: calendar)
             WidgetReloader.reloadAll(using: context)

@@ -31,11 +31,11 @@ struct DayEditPopover: View {
     let date: Date
     let currentValue: Double
     let currentNote: String?
-    let onToggle: () -> Void
-    let onSetCounter: (Double) -> Void
-    let onSetTimerSeconds: (TimeInterval) -> Void
-    let onClear: () -> Void
-    let onNoteChanged: (String?) -> Void
+    let onToggle: () throws -> Void
+    let onSetCounter: (Double) throws -> Void
+    let onSetTimerSeconds: (TimeInterval) throws -> Void
+    let onClear: () throws -> Void
+    let onNoteChanged: (String?) throws -> Void
     /// Whether the habit's schedule asked for this day. The Overview
     /// matrix passes it for its grey and off-schedule cells, where the
     /// tint is the only other hint; a caption under the date carries
@@ -48,6 +48,13 @@ struct DayEditPopover: View {
     /// but one that rescores every day in between, so the popover says
     /// so before the tap rather than after (issue #104).
     var backdatesStart: Bool = false
+    var retainedNoteDraft: Binding<String?> = .constant(nil)
+    var onNoteSaveFailureOnDismiss: () -> Void = {}
+
+    struct DraftKey: Hashable {
+        let habitID: UUID
+        let day: Date
+    }
 
     @Environment(\.calendar) private var calendar
     @Environment(\.dismiss) private var dismiss
@@ -58,6 +65,7 @@ struct DayEditPopover: View {
     /// nothing skips the save and widget reload behind `onNoteChanged`.
     @State private var committedNote: String?
     @State private var isNoteExpanded: Bool = false
+    @State private var saveFailed = false
     @FocusState private var isNoteFocused: Bool
 
     private let noteCharLimit = 500
@@ -76,11 +84,20 @@ struct DayEditPopover: View {
             }
             content
             noteSection
+            if saveFailed {
+                Text("Your change wasn’t saved. Try again.")
+                    .font(.caption)
+                    .foregroundStyle(Color.kadoForegroundSecondary)
+            }
         }
         .padding()
         .frame(minWidth: 260, idealWidth: 300, maxWidth: 340)
         .onAppear { seedLocalState() }
-        .onDisappear { commitNote() }
+        .onDisappear {
+            if !commitNote() {
+                onNoteSaveFailureOnDismiss()
+            }
+        }
     }
 
     private var header: some View {
@@ -127,8 +144,7 @@ struct DayEditPopover: View {
 
     private var binaryToggle: some View {
         Button {
-            onToggle()
-            if !isNoteExpanded {
+            if save(onToggle), !isNoteExpanded {
                 dismiss()
             }
         } label: {
@@ -146,8 +162,7 @@ struct DayEditPopover: View {
 
     private var negativeToggle: some View {
         Button {
-            onToggle()
-            if !isNoteExpanded {
+            if save(onToggle), !isNoteExpanded {
                 dismiss()
             }
         } label: {
@@ -187,8 +202,8 @@ struct DayEditPopover: View {
                 reached: value >= target,
                 canDecrement: value > 0,
                 canIncrement: value < maxValue,
-                onDecrement: { onSetCounter(Double(value - 1)) },
-                onIncrement: { onSetCounter(Double(value + 1)) }
+                onDecrement: { save { try onSetCounter(Double(value - 1)) } },
+                onIncrement: { save { try onSetCounter(Double(value + 1)) } }
             )
             clearButton(shown: value > 0)
         }
@@ -209,8 +224,8 @@ struct DayEditPopover: View {
                 canIncrement: minutes < 480,
                 // The parent routes zero seconds through `clear`, so
                 // stepping down from one minute empties the day.
-                onDecrement: { onSetTimerSeconds(TimeInterval(minutes - 1) * 60) },
-                onIncrement: { onSetTimerSeconds(TimeInterval(minutes + 1) * 60) }
+                onDecrement: { save { try onSetTimerSeconds(TimeInterval(minutes - 1) * 60) } },
+                onIncrement: { save { try onSetTimerSeconds(TimeInterval(minutes + 1) * 60) } }
             )
             clearButton(shown: minutes > 0)
         }
@@ -312,8 +327,7 @@ struct DayEditPopover: View {
     private func clearButton(shown: Bool) -> some View {
         if shown {
             Button(role: .destructive) {
-                onClear()
-                dismiss()
+                if save(onClear) { finishNote() }
             } label: {
                 Text("Clear")
                     .font(.body.weight(.medium))
@@ -377,21 +391,38 @@ struct DayEditPopover: View {
         }
     }
 
-    /// Done and Return both end the note *and* the popover. The write
-    /// itself would happen on disappear anyway; committing first keeps
-    /// it from depending on the dismissal landing.
+    @discardableResult
+    private func save(_ action: () throws -> Void) -> Bool {
+        do {
+            try action()
+            saveFailed = false
+            return true
+        } catch {
+            saveFailed = true
+            return false
+        }
+    }
+
     private func finishNote() {
-        commitNote()
+        guard commitNote() else { return }
+        isNoteFocused = false
         dismiss()
     }
 
-    private func commitNote() {
-        isNoteFocused = false
+    private func commitNote() -> Bool {
         let trimmed = noteText.trimmingCharacters(in: .whitespacesAndNewlines)
         let note = trimmed.isEmpty ? nil : trimmed
-        guard note != committedNote else { return }
-        committedNote = note
-        onNoteChanged(note)
+        if note != committedNote {
+            guard save({ try onNoteChanged(note) }) else {
+                retainedNoteDraft.wrappedValue = noteText
+                return false
+            }
+            committedNote = note
+        }
+        if retainedNoteDraft.wrappedValue != nil {
+            retainedNoteDraft.wrappedValue = nil
+        }
+        return true
     }
 
     private var formattedDate: String {
@@ -404,9 +435,10 @@ struct DayEditPopover: View {
 
     /// Only the note draft is local state — see the type comment.
     private func seedLocalState() {
-        noteText = currentNote ?? ""
+        let retainedDraft = retainedNoteDraft.wrappedValue
+        noteText = retainedDraft ?? currentNote ?? ""
         committedNote = currentNote
-        isNoteExpanded = currentNote != nil
+        isNoteExpanded = retainedDraft != nil || currentNote != nil
     }
 }
 
