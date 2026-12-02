@@ -1,42 +1,57 @@
-# Tendelm
+<p align="center">
+  <img src="branding/tendelm/previews/Tendelm-01-128x128px.png" width="84" height="84" alt="Tendelm app icon">
+</p>
 
-A calm personal habit and time-since tracker for iPhone and iPad. Built from [Kadō](https://github.com/scastiel/kado), with original attribution preserved.
+<h1 align="center">Tendelm</h1>
 
-![Tendelm icon](branding/tendelm/Tendelm-01.png)
+<p align="center">Log daily habits, see your patterns, and keep track of how long it’s been since a reset.</p>
+<p align="center"><strong>iPhone &amp; iPad · iOS 18+ · On-device storage</strong></p>
+<p align="center">
+  <a href="https://github.com/N3moStudio/Tendelm/releases/download/v1.0.14/Tendelm-1.0.14-build-20.ipa"><strong>Download the IPA</strong></a> ·
+  <a href="https://github.com/N3moStudio/Tendelm/releases/tag/v1.0.14">Release notes</a> ·
+  <a href="#build-from-source">Build from source</a>
+</p>
 
-## Everyday use
+## Inside the app
 
-- **Today:** keep the familiar list, or choose **View → Cards** for a compact contribution calendar on each habit. Existing quick-log controls remain.
-- **Time since:** tap **+**, name a tracker, and start. Open **Start date & color** to choose a past or future date/time. Future trackers count down, then start automatically. Each tracker counts independently. In the detail screen, **Log a previous reset** records a past date/time alongside **Log a reset**. A reset before the initial start moves that start earlier. Swipe left on a reset in **History** to reveal **Delete**. After adding or deleting a reset, a bottom-right **Undo** button reverses only that recent change for six seconds (20 with VoiceOver). A new change replaces the previous Undo; undoing, leaving the screen or backgrounding the app clears it. Other history and the start-date row stay intact.
-- **Settings → Appearance:** choose System, Light or Dark, an overall App theme, and independent Habit colors. There is no Surface picker. Native bars and floating controls use system glass on supported iOS versions; content stays readable. The larger branded card opens this focused page. The small dots preview each palette; individual colors are chosen while editing a habit or tracker.
-- **Settings → Import & export:** export or restore JSON and CSV, including all time-since trackers. **Paste backup text** provides the same review when file selection fails; the **json.site** link under the import rows lets you choose a JSON backup, copy its contents and return with Done. Original Kadō version-1 backups remain readable. Version-2 exports require Tendelm or another importer supporting that format.
-- **Settings → Import & export → Import from another app:** preview Streaks/Habitify daily CSVs or simple CSV before adding habits and history. Choose a file, paste raw CSV, or use the **CSVJSON** link to choose a CSV and copy its JSON output back into **Paste history text**. Existing daily entries are kept; duplicate imports add nothing. Skipped days and amounts are retained as notes, with differences explained before import. See [supported formats, helper steps and migration research](docs/HABIT-DATA-MIGRATION.md).
-- **Delete & recover:** hold a habit in Today or Overview, or a time-since card, and choose Delete. Settings → Recently Deleted keeps the item and its history for 30 days. Restore it, or use Select for Restore, Delete selected and Delete All. Permanent deletion asks for confirmation.
-- **Start fresh:** Settings → Privacy & reset → Erase all data. This clears regular and demo records, history, Recently Deleted, app settings and reminders. Your backups saved in Files and iOS permissions remain. Updating the IPA keeps data; importing a backup merges matching records rather than clearing the store.
-- No account, onboarding, analytics, or subscription. Original source palettes are available locally. Thinking Orbs appears only during real file preparation, with reduced-motion and low-power support.
+| Today | Time Since | Appearance |
+| :---: | :---: | :---: |
+| <a href="docs/screenshots/readme/today.jpg"><img src="docs/screenshots/readme/today.jpg" width="235" alt="Habit cards for Morning meditation, Read, and Drink water, with daily history and quick-log controls"></a> | <a href="docs/screenshots/readme/tracker-detail.jpg"><img src="docs/screenshots/readme/tracker-detail.jpg" width="235" alt="A late-night scrolling tracker with elapsed time, reset controls, and dated history"></a> | <a href="docs/screenshots/readme/appearance.jpg"><img src="docs/screenshots/readme/appearance.jpg" width="235" alt="System display mode and separate palettes for the app and habit colors"></a> |
 
-## Personal build
+## What you can do
 
-The latest packaged personal release is **1.0.12 (13)**. Its release record links the device build, unit results, and simulator checks used for delivery. See the [1.0.12 release record](docs/RELEASE-1.0.12.md) and [reordering validation](docs/REORDERING.md).
+- **Log a habit from Today.** Check off a habit, record a slip, add to a counter, or log minutes toward a timer. Switch between a list and cards, which show a small calendar for each habit.
+- **See patterns in Overview.** Scan your habits across days, open an entry to correct it or add a note, and check a habit’s streak, score, and history.
+- **Track time since a start or reset.** Start a tracker now, backdate it, or schedule it for the future. Record a reset you missed, review it in History, or tap Undo after adding or removing one.
+- **Make it yours.** Choose light, dark, or system appearance. Set the app palette and habit colors independently, reorder trackers, and choose when your day and week begin.
+- **Bring your history with you.** Import a Streaks or Habitify daily CSV and review it before saving. Export a JSON or CSV backup with active and archived habits, dated entries, notes, and Time Since reset history. JSON keeps each tracker’s history together for analysis. [Import formats and examples](docs/HABIT-DATA-MIGRATION.md)
 
-Historical [1.0.5 validation](docs/TENDELM-1.0.5-VALIDATION.md), [1.0.3 validation](docs/TENDELM-1.0.3-VALIDATION.md), [1.0.2 validation](docs/TENDELM-1.0.2-VALIDATION.md), [1.0.1 validation](docs/TENDELM-1.0.1-VALIDATION.md), [1.0.1 simulator screenshots](docs/screenshots/tendelm-1.0.1), and [build 1 evidence](docs/TENDELM-VALIDATION.md) apply only to those versions. The older Tendelm IPA was moved to the Recycle Bin after verifying the replacement.
+## Install on your device
 
-- Local repository: `C:\Users\naith\Documents\GitHub\Tendelm`
-- Project: `Tendelm.xcodeproj`, scheme `Tendelm`; core module `Packages/TendelmCore`.
-- Bundle ID: `com.n3mostudio.tendelm`; widget: `com.n3mostudio.tendelm.TendelmWidgets`.
-- Minimum system: iOS / iPadOS 18. Build on a Mac with Xcode 26.3 or later.
-- Current GitHub workflow: `.github/workflows/personal-build.yml`, manually started, with separate package and simulator jobs. `codemagic.yaml` remains available. Packaging success does not imply simulator or physical-device acceptance.
-- GitHub-independent build entry point: on a suitable Mac, run `bash Scripts/build-personal.sh` from this checkout. The default workflow runs the complete selected checks; each validation record identifies any narrowly guarded reuse of earlier evidence.
-- Storage is local. This fork cannot use the original developer's iCloud container. Export before uninstalling or changing signing identities. Widget sharing depends on the signing method preserving a provisioned App Group.
+1. Download **Tendelm 1.0.14 (build 20)** from the [GitHub release](https://github.com/N3moStudio/Tendelm/releases/tag/v1.0.14).
+2. Open the unsigned IPA in your sideloading tool. Sign it with a certificate and provisioning profile valid for your device, then install it.
+3. Open **Settings → About Tendelm** inside the app to see the installed version and build.
 
-## Credits and identity
+### Backups and recovery
 
-Tendelm means tending something steadily, with elm as its botanical anchor. The name and icon are for this personal edition, not a claim of commercial trademark clearance. The whole icon was generated with the built-in image tool, then mechanically sized for the existing Xcode asset catalog. Icon Composer and physical-device appearance have not been validated.
+Your records stay on your device. Tendelm works without an account, subscription, or analytics. Use **Settings → Import & export → Export backup** to save a copy before uninstalling or changing signing identities. To restore it, choose a file or paste backup text and review the changes. Tendelm also reads original Kadō version-1 backups.
 
-Kadō © 2026 Sébastien Castiel, MIT. ThinkingOrbsKit © 2026 Jakub Antalik, MIT, pinned to `54722cc9a3dcb167037f7d449d6cca4d174e9eb5`. Upstream MIT terms are in `LICENSES/Kado-MIT.txt`; bundled notices are in `Tendelm/Resources/OpenSourceNotices.txt`, also accessible in Settings → About Tendelm → Credits.
+**Settings → Recently Deleted** keeps deleted habits and trackers with their history for 30 days. **Settings → Privacy & reset → Erase all data** clears the app’s local records and preferences. Backups you saved in Files remain available.
 
-The inherited English/French translations are retained; new personal-edition strings currently use English fallback. Historical product and design documents under `docs/` describe upstream Kadō unless identified as Tendelm work. They are not claims about this build.
+## Build from source
 
-## Licensing
+For the source used to build the IPA, check out the [v1.0.14 tag](https://github.com/N3moStudio/Tendelm/tree/v1.0.14). Open `Tendelm.xcodeproj` on a Mac, select the **Tendelm** scheme, and choose an iPhone or iPad simulator. The release used Xcode 26.6.
 
-Original Tendelm contributions are all rights reserved; copying, resale and reuse require permission. See [LICENSE](LICENSE). Kadō-derived code retains its [MIT license](LICENSES/Kado-MIT.txt), and existing third-party and previously granted rights remain intact. Public visibility permits viewing and GitHub forking, not unrestricted reuse of reserved contributions.
+```sh
+git clone --branch v1.0.14 --depth 1 https://github.com/N3moStudio/Tendelm.git
+cd Tendelm
+open Tendelm.xcodeproj
+```
+
+To run the personal-build checks and package an unsigned IPA on a Mac, run `bash Scripts/build-personal.sh`. The [build 20 verification run](https://github.com/N3moStudio/Tendelm/actions/runs/46933140490) includes device-package inspection and the iPhone simulator test for the About screen.
+
+## Credits and licensing
+
+Tendelm is N3mo Studio’s personal edition of [Kadō](https://github.com/scastiel/kado) by Sébastien Castiel. Kadō’s code retains its [MIT license](LICENSES/Kado-MIT.txt). ThinkingOrbsKit by Jakub Antalik also uses the MIT license. The [bundled acknowledgments](Tendelm/Resources/OpenSourceNotices.txt) are available in the app under **Settings → About Tendelm → Credits**.
+
+Original Tendelm contributions and branding are reserved under the [project license](LICENSE). Third-party licenses and previously granted rights continue to apply.
