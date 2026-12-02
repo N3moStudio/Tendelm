@@ -1,0 +1,54 @@
+name: Verify About and deliver Build 20
+on:
+  push:
+    branches: [qa/about-build-20]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 704ed1dec3e684b6dc2b3a4eaff0f0e103d9e9cf
+      - name: Select Xcode and boot iPhone
+        run: |
+          set -euo pipefail
+          sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
+          id=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; a=[v for vs in json.load(sys.stdin)["devices"].values() for v in vs if v["name"].startswith("iPhone")]; print(next((v for v in a if v["name"]=="iPhone 17 Pro"),a[0])["udid"])')
+          echo "DEVICE_ID=$id" >> "$GITHUB_ENV"
+          xcrun simctl bootstatus "$id" -b
+      - name: Verify the installed version and build on iPhone
+        run: |
+          set -euo pipefail
+          xcodebuild test -project Tendelm.xcodeproj -scheme Tendelm -destination "platform=iOS Simulator,id=$DEVICE_ID" -derivedDataPath "$RUNNER_TEMP/DerivedData" -resultBundlePath "$RUNNER_TEMP/About.xcresult" -only-testing:TendelmUITests/SettingsPresentationUITests/testAboutShowsReleaseVersionAndBuild -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/about-test.log" 2>&1 || { tail -120 "$RUNNER_TEMP/about-test.log"; exit 1; }
+          xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/About.xcresult" --format json | tee "$RUNNER_TEMP/about-summary.json"
+          python3 -c 'import json,os; from pathlib import Path; s=json.loads((Path(os.environ["RUNNER_TEMP"])/"about-summary.json").read_text()); assert s["passedTests"] == 1 and s["failedTests"] == 0 and s["skippedTests"] == 0, s'
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/About.xcresult" --output-path "$RUNNER_TEMP/about-attachments"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: About-test-evidence
+          path: |
+            ${{ runner.temp }}/about-test.log
+            ${{ runner.temp }}/about-summary.json
+            ${{ runner.temp }}/about-attachments
+  package:
+    runs-on: macos-26-intel
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 704ed1dec3e684b6dc2b3a4eaff0f0e103d9e9cf
+      - run: sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
+      - run: bash Scripts/package-personal.sh
+      - name: Prepare verified IPA
+        run: |
+          cp .build-personal-*/Tendelm-1.0.14.ipa "$RUNNER_TEMP/Tendelm-1.0.14-build-20.ipa"
+          cat .build-personal-*/package-inspection.json
+      - uses: actions/upload-artifact@v7
+        with:
+          archive: false
+          if-no-files-found: error
+          path: ${{ runner.temp }}/Tendelm-1.0.14-build-20.ipa
