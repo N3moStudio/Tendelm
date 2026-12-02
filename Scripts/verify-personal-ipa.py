@@ -17,8 +17,8 @@ def inspect(path: Path) -> dict:
         info = plistlib.loads(archive.read(root + "Info.plist"))
         assert info["CFBundleIdentifier"] == "com.n3mostudio.tendelm"
         assert info["CFBundleDisplayName"] == "Tendelm"
-        assert info["CFBundleShortVersionString"] == "1.0.13", "Expected Tendelm 1.0.13"
-        assert info["CFBundleVersion"] == "19", "Expected Tendelm build 19"
+        assert info["CFBundleShortVersionString"] == "1.0.14", "Expected Tendelm 1.0.14"
+        assert info["CFBundleVersion"] == "20", "Expected Tendelm build 20"
         assert info["CFBundleSupportedPlatforms"] == ["iPhoneOS"]
         assert set(info["UIDeviceFamily"]) == {1, 2}
         assert not any(".xctest/" in n or "embedded.mobileprovision" in n for n in names)

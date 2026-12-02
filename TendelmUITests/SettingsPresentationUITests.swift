@@ -2,6 +2,27 @@ import XCTest
 
 final class SettingsPresentationUITests: TendelmUITestCase {
     @MainActor
+    func testAboutShowsReleaseVersionAndBuild() throws {
+        let app = launchApp()
+        openSettingsPage("settings.about", in: app)
+        XCTAssertTrue(app.navigationBars["About Tendelm"].waitForExistence(timeout: 5))
+
+        // All targets share the release numbers. Read the test bundle independently
+        // so the expected values follow future builds without hard-coded fixtures.
+        let release = Bundle(for: SettingsPresentationUITests.self)
+        let fields = [("about.version", "Version", "CFBundleShortVersionString"),
+                      ("about.build", "Build", "CFBundleVersion")]
+        for (identifier, label, key) in fields {
+            let expected = try XCTUnwrap(release.object(forInfoDictionaryKey: key) as? String)
+            let row = app.descendants(matching: .any)[identifier].firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            XCTAssertEqual(row.label, label)
+            XCTAssertEqual(row.value as? String, expected)
+        }
+        capture(app, "about-version-and-build")
+    }
+
+    @MainActor
     func testCancelingBackupSharePreservesLastExport() {
         let app = launchApp()
         openImportSettings(in: app)
