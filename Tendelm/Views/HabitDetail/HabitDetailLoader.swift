@@ -36,6 +36,7 @@ struct HabitDetailLoader: View {
             HabitDetailView(
                 habit: record.snapshot,
                 completions: (record.completions ?? []).compactMap(\.snapshot),
+                timerSession: record.timerSession,
                 resolveRecord: { allHabits.first { $0.id == habitID } }
             )
         } else {

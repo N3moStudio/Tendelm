@@ -2,27 +2,27 @@ import SwiftUI
 import TendelmCore
 
 /// A single row in the Today list. Three regions:
-/// - **Leading**: 38pt circular badge — fills with the habit color when
+/// - **Leading**: 38pt circular badge - fills with the habit color when
 ///   the day's target is met; otherwise a tinted disc inside an
 ///   outlined ring, with a trim arc representing today's progress
 ///   (counter/timer only).
-/// - **Center**: habit name on top; below, a "🔥 streak · score%"
+/// - **Center**: habit name on top; below, a "?? streak � score%"
 ///   caption that surfaces the per-row metrics that previously only
 ///   lived on Detail.
 /// - **Trailing**: type-aware control. Binary, counter, and timer
-///   share a 28pt-circle icon vocabulary (checkmark, `−` / `+`,
+///   share a 28pt-circle icon vocabulary (checkmark, `-` / `+`,
 ///   `+5m`). Counter and timer also carry the day's count
-///   (`− 3 +`, `12m +5m`): the ring says how far toward the target,
-///   the count says how many — and past the target, where the ring
+///   (`- 3 +`, `12m +5m`): the ring says how far toward the target,
+///   the count says how many - and past the target, where the ring
 ///   is already full, it is the one thing a tap still moves.
-///   Negative is the deliberate exception — it keeps a text
+///   Negative is the deliberate exception - it keeps a text
 ///   "Slipped" pill so a slip never reads as a "done" achievement
 ///   at a glance. In every case the *filled* variant is the
 ///   recorded state and the tinted / outlined variant is the
 ///   ready-to-record state.
 ///
 /// Every habit-coloured surface here is one of `HabitColor`'s
-/// derivations — `color`, `tint(_:)`, `onTint`, `onFill` — never the
+/// derivations - `color`, `tint(_:)`, `onTint`, `onFill` - never the
 /// hue at an opacity, so the row matches the handoff's tint table and
 /// mixes in Oklab rather than sRGB.
 struct HabitRowView: View {
@@ -33,6 +33,7 @@ struct HabitRowView: View {
     let streak: Int
     let scorePercent: Int
     var showsHistoryCalendar = false
+    var timerSession: HabitTimerSession? = nil
     /// Binary / negative: fires the toggle. `nil` for counter / timer.
     let onToggle: (() -> Void)?
     /// Counter: increment / decrement today's value by 1. `nil` for
@@ -70,6 +71,11 @@ struct HabitRowView: View {
                         .font(.caption).foregroundStyle(Color.kadoForegroundSecondary)
                 } else {
                     metricsLine
+                    if let timerStatus {
+                        Text(timerStatus)
+                            .font(.caption)
+                            .foregroundStyle(Color.kadoForegroundSecondary)
+                    }
                 }
             }
             if !typeSize.isAccessibilitySize { Spacer(minLength: 8) }
@@ -120,7 +126,7 @@ struct HabitRowView: View {
             Button(String(localized: "Add 5 minutes"), action: onTimerAddFiveMinutes)
         }
         if let onLogSpecificValue {
-            Button(String(localized: "Log specific value…"), action: onLogSpecificValue)
+            Button(String(localized: "Log specific value."), action: onLogSpecificValue)
         }
         if let onEdit {
             Button(String(localized: "Edit"), action: onEdit)
@@ -182,13 +188,13 @@ struct HabitRowView: View {
     // MARK: - Timer chip
 
     /// Trailing `12m +5m`: today's minutes, then the quick-log chip.
-    /// Tap adds five minutes to today's session — the fast-path
+    /// Tap adds five minutes to today's session - the fast-path
     /// power-user action. Collapses to the chip alone when the row
-    /// can't host both — Dynamic Type AX sizes — since a chip that
+    /// can't host both - Dynamic Type AX sizes - since a chip that
     /// wraps to `+5 / m` is worse than a count VoiceOver still reads.
     /// The leading ring communicates progress toward the target; the
     /// full session editor (existing `TimerLogSheet`) is reachable
-    /// from the row's context menu via "Log specific value…".
+    /// from the row's context menu via "Log specific value.".
     @ViewBuilder
     private var timerAddFiveChip: some View {
         if let onTimerAddFiveMinutes {
@@ -271,8 +277,8 @@ struct HabitRowView: View {
 
     // MARK: - Counter stepper
 
-    /// Inline `− value +` stepper. Collapses to `value +` (no minus)
-    /// when the row width can't host both buttons — the usual case at
+    /// Inline `- value +` stepper. Collapses to `value +` (no minus)
+    /// when the row width can't host both buttons - the usual case at
     /// Dynamic Type XXL+ where the labels grow large; the count is the
     /// point, so it is the minus that gives way. Decrement is disabled
     /// at zero so "no completion" stays equivalent to "not started
@@ -335,7 +341,7 @@ struct HabitRowView: View {
     // MARK: - Count label
 
     /// The day's recorded value, beside the stepper or chip. Plain
-    /// foreground until the target is met, the habit colour after —
+    /// foreground until the target is met, the habit colour after -
     /// the same rule as `CounterQuickLogView`'s big number. Digits
     /// roll on change so a tap past the target still visibly lands;
     /// Reduce Motion swaps the roll for a plain replace.
@@ -355,13 +361,21 @@ struct HabitRowView: View {
     }
 
     private var timerCountText: Text {
-        Text("\(todayMinutes)m")
+        if todayRemainingSeconds == 0 { return Text("\(todayMinutes)m") }
+        if todayMinutes == 0 { return Text("\(todayRemainingSeconds)s") }
+        return Text("\(todayMinutes)m \(todayRemainingSeconds)s")
     }
 
-    /// Whole minutes, floored. Both the visual count and the VoiceOver
-    /// phrase read this, so the two can't disagree.
-    private var todayMinutes: Int {
-        Int((state.valueToday ?? 0) / 60)
+    private var todaySeconds: Int {
+        Int(exactly: (state.valueToday ?? 0).rounded(.towardZero)) ?? 0
+    }
+
+    private var todayMinutes: Int { todaySeconds / 60 }
+    private var todayRemainingSeconds: Int { todaySeconds % 60 }
+
+    private var timerStatus: String? {
+        guard let timerSession else { return nil }
+        return timerSession.end == nil ? String(localized: "Timer running") : String(localized: "Session ready to review")
     }
 
     // MARK: - Formatting helpers
@@ -387,14 +401,16 @@ struct HabitRowView: View {
         case .counter(let target):
             return String(localized: "\(habit.name), counter, target \(Int(target))")
         case .timer(let targetSeconds):
-            return String(localized: "\(habit.name), timer, target \(formatSeconds(targetSeconds))")
+            let label = String(localized: "\(habit.name), timer, target \(formatSeconds(targetSeconds))")
+            if let timerStatus { return String(localized: "\(label), \(timerStatus)") }
+            return label
         }
     }
 
     /// Value-only progress phrase for counter / timer rows. Empty for
     /// binary / negative (their state lives in `accessibilityLabel`).
-    /// The row shows the value but not the target — the ring carries
-    /// that — so VoiceOver gets both numbers here.
+    /// The row shows the value but not the target - the ring carries
+    /// that - so VoiceOver gets both numbers here.
     private var accessibilityProgressText: String {
         switch habit.type {
         case .binary, .negative:
@@ -404,7 +420,13 @@ struct HabitRowView: View {
             return String(localized: "\(v) of \(Int(target))")
         case .timer(let targetSeconds):
             let t = Int(targetSeconds / 60)
-            return String(localized: "\(todayMinutes) of \(t) minutes")
+            if todayRemainingSeconds == 0 {
+                return String(localized: "\(todayMinutes) of \(t) minutes")
+            }
+            if todayMinutes == 0 {
+                return String(localized: "\(todayRemainingSeconds) seconds of \(t) minutes")
+            }
+            return String(localized: "\(todayMinutes) minutes \(todayRemainingSeconds) seconds of \(t) minutes")
         }
     }
 
@@ -452,7 +474,7 @@ private extension HabitRowView {
     }
 }
 
-#Preview("All types — not done") {
+#Preview("All types - not done") {
     let binary = Habit(name: "Morning meditation", frequency: .daily, type: .binary, createdAt: .now, color: .purple, icon: "figure.mind.and.body")
     let counter = Habit(name: "Drink water", frequency: .daily, type: .counter(target: 8), createdAt: .now, color: .blue, icon: "drop.fill")
     let timer = Habit(name: "Read", frequency: .daily, type: .timer(targetSeconds: 1800), createdAt: .now, color: .mint, icon: "book.fill")
@@ -465,7 +487,7 @@ private extension HabitRowView {
     }
 }
 
-#Preview("All types — complete") {
+#Preview("All types - complete") {
     let binary = Habit(name: "Morning meditation", frequency: .daily, type: .binary, createdAt: .now, color: .purple, icon: "figure.mind.and.body")
     let counter = Habit(name: "Drink water", frequency: .daily, type: .counter(target: 8), createdAt: .now, color: .blue, icon: "drop.fill")
     let timer = Habit(name: "Read", frequency: .daily, type: .timer(targetSeconds: 1800), createdAt: .now, color: .mint, icon: "book.fill")
@@ -478,7 +500,7 @@ private extension HabitRowView {
     }
 }
 
-#Preview("Counter — partial / overshoot") {
+#Preview("Counter - partial / overshoot") {
     let counter = Habit(name: "Drink water", frequency: .daily, type: .counter(target: 8), createdAt: .now, color: .blue, icon: "drop.fill")
     let timer = Habit(name: "Read", frequency: .daily, type: .timer(targetSeconds: 1800), createdAt: .now, color: .mint, icon: "book.fill")
     return List {

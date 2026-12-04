@@ -39,7 +39,9 @@ struct OverviewView: View {
     @Environment(\.habitScoreCalculator) private var scoreCalculator
     @Environment(\.modelContext) private var modelContext
 
+    @State private var history = OverviewHistory()
     @State private var selection: CellSelection?
+    @State private var showingWeeklyReview = false
     @State private var showingNewHabit = false
     @State private var deletionError: String?
     @State private var noteSaveFailed = false
@@ -84,6 +86,9 @@ struct OverviewView: View {
                 } message: {
                     Text("Your change wasn’t saved. Try again.")
                 }
+                .sheet(isPresented: $showingWeeklyReview) {
+                    WeeklyReviewView()
+                }
                 .sheet(isPresented: $showingNewHabit) {
                     NewHabitFormView(model: NewHabitFormModel())
                 }
@@ -93,10 +98,40 @@ struct OverviewView: View {
     @ViewBuilder
     private var content: some View {
         if records.isEmpty {
-            emptyState
+            VStack(spacing: 0) {
+                weeklyReviewButton
+                emptyState
+            }
         } else {
             matrix
         }
+    }
+
+    private var weeklyReviewButton: some View {
+        Button {
+            showingWeeklyReview = true
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "calendar")
+                    .foregroundStyle(Color.kadoAccent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("This Week").font(.headline)
+                    Text("Review habits and time since")
+                        .font(.subheadline)
+                        .foregroundStyle(Color.kadoForegroundSecondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Color.kadoForegroundSecondary)
+            }
+            .padding(12)
+            .background(Color.kadoBackgroundSecondary, in: RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("overview.weeklyReview")
+        .padding(.horizontal, Self.horizontalPadding)
+        .padding(.vertical, 6)
     }
 
     private var emptyState: some View {
@@ -126,27 +161,21 @@ struct OverviewView: View {
         let snapshots = records.map { record -> (Habit, [Completion]) in
             (record.snapshot, (record.completions ?? []).compactMap(\.snapshot))
         }
-        let habits = snapshots.map(\.0)
-        let completions = snapshots.flatMap(\.1)
-        let rows = OverviewMatrix.compute(
-            habits: habits,
-            completions: completions,
+        let (rows, metrics) = history.prepare(
+            snapshots,
             days: days,
-            today: today,
+            asOf: now,
             calendar: calendar,
             frequencyEvaluator: frequencyEvaluator,
-            showsRecordedActivity: true
+            streakCalculator: streakCalculator,
+            scoreCalculator: scoreCalculator
         )
-        let metrics = Dictionary(uniqueKeysWithValues: snapshots.map { (habit, comps) in
-            let streak = streakCalculator.current(for: habit, completions: comps, asOf: now)
-            let score = scoreCalculator.currentScore(for: habit, completions: comps, asOf: now)
-            return (habit.id, (streak: streak, scorePercent: Int((score * 100).rounded())))
-        })
         // What the popover reads its value from — the same snapshots the
         // cells were drawn from, so the two can't disagree.
         let completionsByHabit = Dictionary(uniqueKeysWithValues: snapshots.map { ($0.id, $1) })
 
         return ScrollView(.vertical) {
+            weeklyReviewButton
             ZStack(alignment: .topLeading) {
                 scrollingCells(
                     rows: rows,

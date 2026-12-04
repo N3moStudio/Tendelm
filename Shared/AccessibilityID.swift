@@ -125,6 +125,18 @@ enum AccessibilityID {
         static let caption = "celebration.caption"
     }
 
+    enum HabitTimer {
+        static let start = "habitTimer.start"
+        static let stop = "habitTimer.stop"
+        static let elapsed = "habitTimer.elapsed"
+        static let review = "habitTimer.review"
+        static let discardRunning = "habitTimer.discardRunning"
+        static let minutes = "habitTimer.minutes"
+        static let seconds = "habitTimer.seconds"
+        static let save = "habitTimer.save"
+        static let discard = "habitTimer.discard"
+    }
+
     enum HabitDetail {
         /// The score card. A `Button`, so it is already a single
         /// accessibility element and this lands on a leaf. Waited on

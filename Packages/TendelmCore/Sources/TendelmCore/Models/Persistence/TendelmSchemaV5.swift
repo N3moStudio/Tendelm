@@ -142,9 +142,6 @@ public extension TendelmSchemaV5 {
     }
 }
 
-public typealias HabitRecord = TendelmSchemaV5.HabitRecord
-public typealias CompletionRecord = TendelmSchemaV5.CompletionRecord
-
 public extension TendelmSchemaV5 {
     @Model
     public final class TimeSinceRecord {

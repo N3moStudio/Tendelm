@@ -24,6 +24,7 @@ struct WholeNumberField: View {
     /// currently save.
     let title: LocalizedStringKey
     @Binding var text: String
+    var autofocus = true
 
     @FocusState private var isFocused: Bool
     @State private var selection: TextSelection?
@@ -47,7 +48,7 @@ struct WholeNumberField: View {
             // as the simplest form that works where it works; the
             // degraded path is still usable, and `hasSelectedPrefill`
             // below means the user's own first tap gets the select-all.
-            .onAppear { isFocused = true }
+            .onAppear { if autofocus { isFocused = true } }
             // On focus, not on appear: the selection only takes once the
             // field is first responder, and the text is prefilled by the
             // sheet's own `.onAppear`, which has run by the time focus

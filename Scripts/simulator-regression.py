@@ -22,6 +22,8 @@ PHONE_CLASSES = {
     "settings": {
         "DayStartPickerTests", "PasteImportTests", "SettingsPresentationUITests",
     },
+    "review-report": {"ReviewReportUITests"},
+    "timers": {"HabitTimerUITests"},
     "archive": {"ArchivedHabitsTests"},
     "completion-history": {"CompletionHistoryTests"},
     "day-edit": {"DayEditPopoverTests"},
@@ -97,7 +99,13 @@ def prepare_ui_simulator(root, evidence, udid, dark):
     # Each XCTest subsequently launches its own fixtures and launch arguments.
     run("xcrun", "simctl", "launch", udid, "com.n3mostudio.tendelm",
         timeout=150, log=evidence / "first-launch.log")
-    run("xcrun", "simctl", "terminate", udid, "com.n3mostudio.tendelm", timeout=90)
+    try:
+        run("xcrun", "simctl", "terminate", udid, "com.n3mostudio.tendelm", timeout=90)
+    except (subprocess.TimeoutExpired, subprocess.CalledProcessError):
+        # A stuck simctl terminate is a runner startup failure, before any XCTest has run.
+        print("Restarting the simulator after warmup termination failed.", flush=True)
+        run("xcrun", "simctl", "shutdown", udid, timeout=180)
+        run("xcrun", "simctl", "bootstatus", udid, "-b", timeout=600, log=evidence / "reboot.log")
 
 
 def xctestrun(root):
@@ -180,7 +188,7 @@ def plan_from_identifiers(identifiers):
     if not settings or old_ipad_paste not in expected:
         raise RuntimeError("Could not resolve existing dark-mode or iPad checks from XCTest.")
     shards["appearance-dark"] = settings
-    shards["ipad"].update(settings | {old_ipad_paste} | shards.get("native-files", set()))
+    shards["ipad"].update(settings | {old_ipad_paste} | shards.get("native-files", set()) | shards["review-report"] | shards["timers"])
     return {
         "shards": {name: sorted(tests) for name, tests in sorted(shards.items())},
         "excluded": {name: sorted(tests) for name, tests in sorted(excluded.items())},
@@ -199,6 +207,9 @@ def prepare(root, evidence):
     )
     root /= "Build"
     xctestrun(root)
+    (root / "test-plan.json").write_text(json.dumps(plan, indent=2) + "\n")
+    for suite, tests in plan["excluded"].items():
+        plan["shards"][{"ScreenshotTests": "screenshots", "HomeScreenWidgetTests": "home-widgets"}[suite]] = tests
     (root / "test-plan.json").write_text(json.dumps(plan, indent=2) + "\n")
     phones = [{"name": name} for name in plan["shards"] if name != "ipad"]
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
@@ -251,7 +262,7 @@ def test(root, evidence, lane):
     if lane != "unit":
         prepare_ui_simulator(root, evidence, udid, dark=lane == "appearance-dark")
     # Files journeys also navigate the OS document browser and relaunch the app.
-    time_allowance = 600 if lane in {"native-files", "ipad"} else 300
+    time_allowance = 600 if lane in {"native-files", "ipad", "home-widgets", "screenshots"} else 300
     result = evidence / "Tests.xcresult"
     failure = None
     try:

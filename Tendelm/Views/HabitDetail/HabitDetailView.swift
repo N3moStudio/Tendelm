@@ -38,6 +38,7 @@ import TendelmCore
 struct HabitDetailView: View {
     let habit: Habit
     let completions: [Completion]
+    let timerSession: HabitTimerSession?
 
     /// The live record, looked up in `HabitDetailLoader`'s `@Query`.
     /// Called from mutations only, never from `body` — see the type
@@ -58,6 +59,7 @@ struct HabitDetailView: View {
     @State private var showingDeleteConfirmation = false
     @State private var mutationError: String?
     @State private var showingLogSheet = false
+    @State private var reviewingTimer: HabitTimerSession?
     @State private var showingScoreInfo = false
     @State private var editingDay: Date? = nil
     @State private var retainedDayNotes: [DayEditPopover.DraftKey: String] = [:]
@@ -215,6 +217,18 @@ struct HabitDetailView: View {
                 HabitUnavailableView()
             }
         }
+        .sheet(item: $reviewingTimer) { session in
+            if let end = session.end {
+                HabitTimerReviewSheet(session: session, end: end) { seconds in
+                    guard let record else { throw HabitTimer.Failure.unavailable }
+                    let change = try habitTimer.save(session.id, seconds: seconds, for: record, in: modelContext)
+                    recordQuickLog(from: change.before, to: change.after)
+                } discard: {
+                    guard let record else { throw HabitTimer.Failure.unavailable }
+                    try habitTimer.discard(session.id, for: record, in: modelContext)
+                }
+            }
+        }
         .confirmationDialog(
             String(localized: "Archive this habit?"),
             isPresented: $showingArchiveConfirmation,
@@ -293,6 +307,7 @@ struct HabitDetailView: View {
             )
             .disabled(isArchived)
         case .timer:
+            if !isArchived { timerControls }
             Button {
                 showingLogSheet = true
             } label: {
@@ -311,6 +326,74 @@ struct HabitDetailView: View {
             .accessibilityIdentifier(AccessibilityID.HabitDetail.logSessionButton)
         case .binary, .negative:
             EmptyView()
+        }
+    }
+
+    private var habitTimer: HabitTimer { HabitTimer(dayBoundary: dayBoundary) }
+
+    @ViewBuilder
+    private var timerControls: some View {
+        if let session = timerSession {
+            if session.end != nil {
+                Button {
+                    reviewingTimer = session
+                } label: {
+                    Label("Review session", systemImage: "timer")
+                        .frame(maxWidth: .infinity, minHeight: 32)
+                }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier(AccessibilityID.HabitTimer.review)
+            } else {
+                VStack(spacing: 12) {
+                    TimelineView(.periodic(from: session.startedAt, by: 1)) { timeline in
+                        let elapsed = Duration.seconds(session.elapsedSeconds(at: timeline.date))
+                            .formatted(.time(pattern: .hourMinuteSecond))
+                        Text(elapsed)
+                            .font(.largeTitle.monospacedDigit())
+                            .accessibilityLabel("Elapsed time")
+                            .accessibilityValue(elapsed)
+                            .accessibilityIdentifier(AccessibilityID.HabitTimer.elapsed)
+                    }
+                    Button {
+                        changeTimer { record in
+                            reviewingTimer = try habitTimer.stop(session.id, for: record, at: .now, in: modelContext)
+                        }
+                    } label: {
+                        Label("Stop timer", systemImage: "stop.fill")
+                            .frame(maxWidth: .infinity, minHeight: 32)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier(AccessibilityID.HabitTimer.stop)
+
+                    Button("Discard timer", role: .destructive) {
+                        changeTimer { record in
+                            try habitTimer.discard(session.id, for: record, in: modelContext)
+                        }
+                    }
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier(AccessibilityID.HabitTimer.discardRunning)
+                }
+            }
+        } else {
+            Button {
+                changeTimer { record in
+                    try habitTimer.start(for: record, at: .now, in: modelContext)
+                }
+            } label: {
+                Label("Start timer", systemImage: "play.fill")
+                    .frame(maxWidth: .infinity, minHeight: 32)
+            }
+            .buttonStyle(.borderedProminent)
+            .accessibilityIdentifier(AccessibilityID.HabitTimer.start)
+        }
+    }
+
+    private func changeTimer(_ action: (HabitRecord) throws -> Void) {
+        guard let record else { return }
+        do {
+            try action(record)
+        } catch {
+            mutationError = String(localized: "Your change wasn’t saved. Try again.")
         }
     }
 
@@ -605,6 +688,7 @@ private struct HabitDetailPreviewWrapper: View {
             HabitDetailView(
                 habit: habit.snapshot,
                 completions: (habit.completions ?? []).compactMap(\.snapshot),
+                timerSession: habit.timerSession,
                 resolveRecord: { habits.first }
             )
             .onAppear {

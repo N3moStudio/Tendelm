@@ -59,6 +59,7 @@ struct CompletionLogger {
         // Checkpoint pending edits before opening the scope for this log.
         if context.hasChanges { try saveContext(context) }
         let completions = habit.completions
+        let timerSession = habit.timerSession
         let originalValue = completion?.value
         let originalDate = completion?.date
         let originalNote = completion?.note
@@ -74,6 +75,9 @@ struct CompletionLogger {
                 if completion.value != originalValue { completion.value = originalValue }
                 if completion.date != originalDate { completion.date = originalDate }
                 if completion.note != originalNote { completion.note = originalNote }
+            }
+            if habit.timerSession != timerSession {
+                habit.timerSession = timerSession
             }
             if habit.completions != completions {
                 habit.completions = completions

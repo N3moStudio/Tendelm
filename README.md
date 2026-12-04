@@ -7,8 +7,8 @@
 <p align="center">Log daily habits, see your patterns, and keep track of how long it’s been since a reset.</p>
 <p align="center"><strong>iPhone &amp; iPad · iOS 18+ · On-device storage</strong></p>
 <p align="center">
-  <a href="https://github.com/N3moStudio/Tendelm/releases/download/v1.0.14/Tendelm-1.0.14-build-20.ipa"><strong>Download the IPA</strong></a> ·
-  <a href="https://github.com/N3moStudio/Tendelm/releases/tag/v1.0.14">Release notes</a> ·
+  <a href="https://github.com/N3moStudio/Tendelm/releases/download/v1.0.15/Tendelm-1.0.15-build-21.ipa"><strong>Download the IPA</strong></a> ·
+  <a href="https://github.com/N3moStudio/Tendelm/releases/tag/v1.0.15">Release notes</a> ·
   <a href="#build-from-source">Build from source</a>
 </p>
 
@@ -21,6 +21,9 @@
 ## What you can do
 
 - **Log a habit from Today.** Check off a habit, record a slip, add to a counter, or log minutes toward a timer. Switch between a list and cards, which show a small calendar for each habit.
+- **Time a session.** Start a timer habit, leave the app, and return to stop it. Review minutes and seconds before adding the session to the day it ended.
+- **Review your week.** Open This Week in Overview to see progress against each habit’s schedule, compare previous days, and explore current and best Time Since runs.
+- **Share a report.** Pick 7, 30, or 90 days and the habits or trackers to include. Each text report includes a readable summary and JSON for analysis. Personal notes are off by default.
 - **See patterns in Overview.** Scan your habits across days, open an entry to correct it or add a note, and check a habit’s streak, score, and history.
 - **Track time since a start or reset.** Start a tracker now, backdate it, or schedule it for the future. Record a reset you missed, review it in History, or tap Undo after adding or removing one.
 - **Make it yours.** Choose light, dark, or system appearance. Set the app palette and habit colors independently, reorder trackers, and choose when your day and week begin.
@@ -28,7 +31,7 @@
 
 ## Install on your device
 
-1. Download **Tendelm 1.0.14 (build 20)** from the [GitHub release](https://github.com/N3moStudio/Tendelm/releases/tag/v1.0.14).
+1. Download **Tendelm 1.0.15 (build 21)** from the [GitHub release](https://github.com/N3moStudio/Tendelm/releases/tag/v1.0.15).
 2. Open the unsigned IPA in your sideloading tool. Sign it with a certificate and provisioning profile valid for your device, then install it.
 3. Open **Settings → About Tendelm** inside the app to see the installed version and build.
 
@@ -40,15 +43,15 @@ Your records stay on your device. Tendelm works without an account, subscription
 
 ## Build from source
 
-For the source used to build the IPA, check out the [v1.0.14 tag](https://github.com/N3moStudio/Tendelm/tree/v1.0.14). Open `Tendelm.xcodeproj` on a Mac, select the **Tendelm** scheme, and choose an iPhone or iPad simulator. The release used Xcode 26.6.
+For the source used to build the IPA, check out the [v1.0.15 tag](https://github.com/N3moStudio/Tendelm/tree/v1.0.15). Open `Tendelm.xcodeproj` on a Mac, select the **Tendelm** scheme, and choose an iPhone or iPad simulator. The release used Xcode 26.6.
 
 ```sh
-git clone --branch v1.0.14 --depth 1 https://github.com/N3moStudio/Tendelm.git
+git clone --branch v1.0.15 --depth 1 https://github.com/N3moStudio/Tendelm.git
 cd Tendelm
 open Tendelm.xcodeproj
 ```
 
-To run the personal-build checks and package an unsigned IPA on a Mac, run `bash Scripts/build-personal.sh`. The [build 20 verification run](https://github.com/N3moStudio/Tendelm/actions/runs/46933140490) includes device-package inspection and the iPhone simulator test for the About screen.
+To run the personal-build checks and package an unsigned IPA on a Mac, run `bash Scripts/build-personal.sh`. The [build 21 verification run](https://github.com/N3moStudio/Tendelm/actions/runs/46933140490) includes device-package inspection and the iPhone simulator test for the About screen.
 
 ## Credits and licensing
 

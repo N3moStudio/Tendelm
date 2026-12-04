@@ -6,7 +6,7 @@ import TendelmCore
 @Suite("Saved item ordering") @MainActor
 struct ItemOrderingTests {
     private func container(url: URL? = nil) throws -> ModelContainer {
-        let schema = Schema(versionedSchema: TendelmSchemaV7.self)
+        let schema = Schema(versionedSchema: TendelmSchemaV8.self)
         let config = url.map { ModelConfiguration(schema: schema, url: $0, cloudKitDatabase: .none) }
             ?? ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)
         return try ModelContainer(for: schema, migrationPlan: TendelmMigrationPlan.self, configurations: config)

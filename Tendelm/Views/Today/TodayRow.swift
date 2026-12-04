@@ -16,18 +16,21 @@ import TendelmCore
 struct TodayRow: Identifiable {
     let habit: Habit
     let completions: [Completion]
+    let timerSession: HabitTimerSession?
 
     var id: UUID { habit.id }
 
-    init(habit: Habit, completions: [Completion]) {
+    init(habit: Habit, completions: [Completion], timerSession: HabitTimerSession? = nil) {
         self.habit = habit
         self.completions = completions
+        self.timerSession = timerSession
     }
 
     init(_ record: HabitRecord) {
         self.init(
             habit: record.snapshot,
-            completions: (record.completions ?? []).compactMap(\.snapshot)
+            completions: (record.completions ?? []).compactMap(\.snapshot),
+            timerSession: record.timerSession
         )
     }
 }

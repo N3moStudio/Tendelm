@@ -11,7 +11,7 @@ struct RecentlyDeletedStoreTests {
     private enum SaveFailure: Error { case simulated }
 
     private func container(url: URL? = nil, v5: Bool = false) throws -> ModelContainer {
-        let schema = v5 ? Schema(versionedSchema: TendelmSchemaV5.self) : Schema(versionedSchema: TendelmSchemaV7.self)
+        let schema = v5 ? Schema(versionedSchema: TendelmSchemaV5.self) : Schema(versionedSchema: TendelmSchemaV8.self)
         let configuration: ModelConfiguration
         if let url { configuration = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none) }
         else { configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none) }

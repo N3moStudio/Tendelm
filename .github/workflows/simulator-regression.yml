@@ -2,7 +2,7 @@ name: Simulator regression
 on:
   workflow_dispatch:
   push:
-    branches: [personal]
+    branches: [personal, "release/**"]
     paths:
       - 'Makefile'
       - 'Tendelm/**'
@@ -117,6 +117,40 @@ jobs:
           path: ${{ runner.temp }}/evidence
           retention-days: 7
 
+  overview-profile:
+    if: startsWith(github.ref, 'refs/heads/release/')
+    name: Profile Overview on three years of data
+    runs-on: macos-26
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
+      - name: Compare published and candidate builds
+        run: |
+          set -euo pipefail
+          udid=$(python3 -c 'import runpy,pathlib,os; print(runpy.run_path("Scripts/simulator-regression.py")["simulator_destination"]("iPhone", pathlib.Path(os.environ["RUNNER_TEMP"])))' | tail -1)
+          xcrun simctl bootstatus "$udid" -b
+          python3 Scripts/profile-overview.py --device "$udid" --output "$RUNNER_TEMP/overview-profile"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: overview-profile
+          path: |
+            ${{ runner.temp }}/overview-profile/*.json
+            ${{ runner.temp }}/overview-profile/*.log
+
+  csv-profile:
+    if: startsWith(github.ref, 'refs/heads/release/')
+    name: Compare Swift and Rust CSV import previews
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
+      - run: python3 Scripts/csv-benchmark/run.py --repo "$PWD" --iterations 5
+
   release-checks:
     name: Simulator release checks (${{ matrix.name }})
     needs: simulator-products
@@ -189,7 +223,7 @@ jobs:
   results:
     name: Test and build summary
     if: always()
-    needs: [preflight, simulator-products, app-journeys, release-checks, ipa]
+    needs: [preflight, simulator-products, app-journeys, release-checks, ipa, overview-profile, csv-profile]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -208,7 +242,7 @@ jobs:
           from pathlib import Path
 
           pages = json.loads((Path(os.environ["RUNNER_TEMP"]) / "jobs.json").read_text())
-          jobs = [j for page in pages for j in page["jobs"] if j["name"] != "Test and build summary"]
+          jobs = [j for page in pages for j in page["jobs"] if j["name"] != "Test and build summary" and not (j["conclusion"] == "skipped" and j["name"] in {"Profile Overview on three years of data", "Compare Swift and Rust CSV import previews"} and not os.environ["GITHUB_REF"].startswith("refs/heads/release/"))]
           passed = bool(jobs) and all(job.get("conclusion") == "success" for job in jobs)
           url = f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as report:

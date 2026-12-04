@@ -30,7 +30,7 @@ final class NativeFilesImportUITests: TendelmUITestCase {
         cancelPicker(openedWith: reopenedChoose, in: app)
         XCTAssertFalse(app.buttons["backup.review.confirm"].exists)
 
-        let rejection = app.alerts["Not a Tendelm backup"]
+        let rejection = app.alerts["Not a Tendelm backup"].firstMatch
         importFixture(fixtureFilename("malformed", in: folder), from: folder, with: reopenedChoose, in: app, until: rejection)
         capture(app, "files-backup-malformed")
         dismissAlert("Not a Tendelm backup", in: app)
@@ -48,7 +48,7 @@ final class NativeFilesImportUITests: TendelmUITestCase {
         let choose = app.buttons["externalImport.choose"]
         cancelPicker(openedWith: choose, in: app)
 
-        let rejection = app.alerts["Couldn't import"]
+        let rejection = app.alerts["Couldn't import"].firstMatch
         importFixture(fixtureFilename("oversized", in: folder), from: folder, with: choose, in: app, until: rejection)
         XCTAssertTrue(rejection.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "up to 8 MB")).firstMatch.exists)
         capture(app, "files-history-oversized")
@@ -135,12 +135,17 @@ final class NativeFilesImportUITests: TendelmUITestCase {
         let open = app.navigationBars.matching(NSPredicate(
             format: "identifier IN %@", [pickerBar, "DOCSidebarView"]
         )).buttons["Open"].firstMatch
-        let next = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            result.exists || (open.exists && open.isEnabled)
-        }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [next], timeout: 45), .completed, app.debugDescription)
-        if !result.exists { open.tap() }
-        XCTAssertTrue(result.waitForExistence(timeout: 45), app.debugDescription)
+        // Keep XCTest's accessibility queries on the UI test's main actor.
+        let deadline = ProcessInfo.processInfo.systemUptime + 45
+        repeat {
+            if result.waitForExistence(timeout: 1) { return }
+            if open.exists && open.isEnabled {
+                open.tap()
+                XCTAssertTrue(result.waitForExistence(timeout: 45), app.debugDescription)
+                return
+            }
+        } while ProcessInfo.processInfo.systemUptime < deadline
+        XCTFail("Files neither offered Open nor produced the expected result. \(app.debugDescription)")
     }
 
     @MainActor
@@ -201,7 +206,7 @@ final class NativeFilesImportUITests: TendelmUITestCase {
 
     @MainActor
     private func dismissAlert(_ title: String, in app: XCUIApplication) {
-        let alert = app.alerts[title]
+        let alert = app.alerts[title].firstMatch
         XCTAssertTrue(alert.waitForExistence(timeout: 10), app.debugDescription)
         alert.buttons["OK"].tap()
         XCTAssertTrue(alert.waitForNonExistence(timeout: 10))

@@ -388,6 +388,7 @@ struct TodayView: View {
                 ) * 100).rounded()
             ),
             showsHistoryCalendar: todayLayout == "cards",
+            timerSession: item.timerSession,
             onToggle: canToggle(item) ? { toggle(item.id) } : nil,
             onCounterIncrement: isCounter(item) ? { logStep(.increment, for: item.id) } : nil,
             onCounterDecrement: isCounter(item) ? { logStep(.decrement, for: item.id) } : nil,

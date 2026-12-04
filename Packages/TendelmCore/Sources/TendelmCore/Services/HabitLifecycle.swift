@@ -26,6 +26,7 @@ public struct HabitLifecycle {
     ///   midnight but before the user's day start is stamped on the
     ///   day they were looking at.
     public func archive(_ habit: HabitRecord, at instant: Date, in context: ModelContext) {
+        habit.timerSession = nil
         habit.archivedAt = instant
         try? context.save()
     }
