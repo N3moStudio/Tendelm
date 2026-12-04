@@ -1,0 +1,39 @@
+name: Inspect baseline simulator failures
+on:
+  push:
+    branches: [qa/weekly-release-diagnostics]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Find the first error and the interaction leading to it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for pair in archive:15637823283 native-files:15642425865 completion-history:15640999159 habit-management:15640917156; do
+            name="${pair%%:*}"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/${pair##*:}/zip" > "$name.zip"
+            unzip -qo "$name.zip" -d "$name"
+          done
+          python3 - <<'PY'
+          import pathlib,re
+          for suite in ['archive','native-files','completion-history','habit-management']:
+              print('SUITE',suite)
+              path=pathlib.Path(suite)
+              print([str(p.relative_to(path)) for p in path.rglob('*.log')])
+              log=next(path.rglob('tests.log'),None)
+              if log is None:
+                  for f in path.glob('*.log'):
+                      print(f.name, f.read_text(errors='replace')[-900:])
+                  continue
+              lines=log.read_text(errors='replace').splitlines()
+              indexes=[i for i,line in enumerate(lines) if re.search(r'(error:|Test Case .* failed|Timed out .*snapshot|failed to boot|Early unexpected exit|did not finish)',line,re.I)]
+              for i in indexes[:8]:
+                  print('\n'.join(lines[max(0,i-23):i+2])[-7500:])
+              if not indexes: print('\n'.join(lines[-35:]))
+          PY
