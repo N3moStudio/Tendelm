@@ -51,7 +51,7 @@ cd Tendelm
 open Tendelm.xcodeproj
 ```
 
-To run the personal-build checks and package an unsigned IPA on a Mac, run `bash Scripts/build-personal.sh`. The [build 21 verification run](https://github.com/N3moStudio/Tendelm/actions/runs/46933140490) includes device-package inspection and the iPhone simulator test for the About screen.
+To run the personal-build checks and package an unsigned IPA on a Mac, run `bash Scripts/build-personal.sh`. Release-branch [simulator runs](https://github.com/N3moStudio/Tendelm/actions/workflows/simulator-regression.yml?query=branch%3Arelease%2F1.0.15) cover the device package, unit tests, and iPhone and iPad journeys.
 
 ## Credits and licensing
 

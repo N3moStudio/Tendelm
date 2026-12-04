@@ -242,7 +242,7 @@ jobs:
           from pathlib import Path
 
           pages = json.loads((Path(os.environ["RUNNER_TEMP"]) / "jobs.json").read_text())
-          jobs = [j for page in pages for j in page["jobs"] if j["name"] != "Test and build summary" and not (j["conclusion"] == "skipped" and j["name"] in {"Profile Overview on three years of data", "Compare Swift and Rust CSV import previews"} and not os.environ["GITHUB_REF"].startswith("refs/heads/release/"))]
+          jobs = [j for page in pages for j in page["jobs"] if j["name"] not in {"Test and build summary", "Publish verified IPA"} and not (j["conclusion"] == "skipped" and j["name"] in {"Profile Overview on three years of data", "Compare Swift and Rust CSV import previews"} and not os.environ["GITHUB_REF"].startswith("refs/heads/release/"))]
           passed = bool(jobs) and all(job.get("conclusion") == "success" for job in jobs)
           url = f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as report:
@@ -256,3 +256,52 @@ jobs:
           if not passed:
               raise SystemExit(1)
           PY
+
+  publish:
+    name: Publish verified IPA
+    needs: results
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release/1.0.15' && needs.results.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: v1.0.15
+      IPA: Tendelm-1.0.15-build-21.ipa
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify the artifact, create the release, and publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          test "$(gh api "repos/$repo/git/ref/heads/release/1.0.15" --jq .object.sha)" = "$GITHUB_SHA"
+          gh api "repos/$repo/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" > artifacts.json
+          artifact_id=$(jq -er --arg ipa "$IPA" '.artifacts | map(select(.name == $ipa and (.expired|not))) | if length == 1 then .[0].id else error("Expected exactly one IPA") end' artifacts.json)
+          expected=$(jq -er --argjson id "$artifact_id" '.artifacts[] | select(.id==$id) | .digest' artifacts.json)
+          gh api "repos/$repo/actions/artifacts/$artifact_id/zip" > "$IPA"
+          digest="sha256:$(sha256sum "$IPA" | cut -d' ' -f1)"
+          test "$digest" = "$expected"
+          python3 Scripts/verify-personal-ipa.py "$IPA"
+          cat > notes.md <<EOF
+          - **Overview → This Week** shows scheduled habit progress, a comparison with the same elapsed days last week, and current and best Time Since runs. Tap a habit or tracker to see its entries.
+          - **Timer habits** now support Start and Stop. A running or stopped session survives relaunch. Adjust minutes and seconds before saving to the day you stopped.
+          - **This Week → Share report** exports 7, 30, or 90 days. Choose habits and trackers, then share a readable summary and JSON. Personal notes are off by default.
+          - Overview reuses results for unchanged habits. Settings uses a consistent route into archived habit details.
+
+          Import **$IPA** into your usual signing tool. Open **Settings → About Tendelm** to confirm version **1.0.15**, build **21**.
+
+          [Simulator, benchmark, and packaging results]($GITHUB_SERVER_URL/$repo/actions/runs/$GITHUB_RUN_ID). Physical-device signing, haptics, widget entitlements, and third-party Files providers require a device.
+
+          SHA-256: \`${digest#sha256:}\`
+          EOF
+          if gh release view "$TAG" --repo "$repo" --json tagName > /dev/null 2>&1; then
+            test "$(gh api "repos/$repo/commits/$TAG" --jq .sha)" = "$GITHUB_SHA"
+          else
+            gh release create "$TAG" --repo "$repo" --target "$GITHUB_SHA" --draft --title "Tendelm 1.0.15 (build 21)" --notes-file notes.md "$IPA"
+          fi
+          test "$(gh release view "$TAG" --repo "$repo" --json assets --jq ".assets[] | select(.name==\"$IPA\") | .digest")" = "$digest"
+          gh release edit "$TAG" --repo "$repo" --draft=false --latest
+          gh release view "$TAG" --repo "$repo" --json url,isDraft,assets --jq '{url,isDraft,assets:[.assets[]|{name,digest,size}]}'
