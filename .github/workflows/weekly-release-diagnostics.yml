@@ -37,3 +37,11 @@ jobs:
                   print('\n'.join(lines[max(0,i-23):i+2])[-7500:])
               if not indexes: print('\n'.join(lines[-35:]))
           PY
+
+  csv:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
+      - run: python3 Scripts/csv-benchmark/run.py --repo "$PWD" --iterations 5
