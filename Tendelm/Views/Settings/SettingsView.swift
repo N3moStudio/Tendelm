@@ -29,7 +29,7 @@ struct SettingsView: View {
                     }.accessibilityIdentifier("settings.notifications")
                 }.listRowBackground(Color.kadoBackgroundSecondary)
                 Section {
-                    NavigationLink { ArchivedHabitsView() } label: {
+                    NavigationLink(value: ArchivedHabitsRoute.list) {
                         SettingsRow(title: "Archived habits", symbol: "archivebox", subtitle: archived.isEmpty ? nil : "\(archived.count) saved")
                     }.accessibilityIdentifier(AccessibilityID.Settings.archivedRow)
                     NavigationLink { RecentlyDeletedView() } label: {
@@ -65,6 +65,7 @@ struct SettingsView: View {
             .contentMargins(.top, 16, for: .scrollContent)
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(for: ArchivedHabitsRoute.self) { $0.destination }
         }
         .tendelmSettingsAppearance()
     }

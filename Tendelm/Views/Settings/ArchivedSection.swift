@@ -13,9 +13,7 @@ struct ArchivedSection: View {
 
     var body: some View {
         Section {
-            NavigationLink {
-                ArchivedHabitsView()
-            } label: {
+            NavigationLink(value: ArchivedHabitsRoute.list) {
                 Label("Archived habits", systemImage: "archivebox")
                     .badge(archivedHabits.count)
             }
@@ -28,30 +26,29 @@ struct ArchivedSection: View {
     }
 }
 
-#Preview("With archived habits") {
-    NavigationStack {
-        Form {
-            ArchivedSection()
+private struct ArchivedSectionPreview: View {
+    var body: some View {
+        NavigationStack {
+            Form {
+                ArchivedSection()
+            }
+            .navigationDestination(for: ArchivedHabitsRoute.self) { $0.destination }
         }
     }
+}
+
+#Preview("With archived habits") {
+    ArchivedSectionPreview()
     .modelContainer(PreviewContainer.withArchivedHabits())
 }
 
 #Preview("None archived") {
-    NavigationStack {
-        Form {
-            ArchivedSection()
-        }
-    }
+    ArchivedSectionPreview()
     .modelContainer(PreviewContainer.shared)
 }
 
 #Preview("Dark") {
-    NavigationStack {
-        Form {
-            ArchivedSection()
-        }
-    }
+    ArchivedSectionPreview()
     .modelContainer(PreviewContainer.withArchivedHabits())
     .preferredColorScheme(.dark)
 }

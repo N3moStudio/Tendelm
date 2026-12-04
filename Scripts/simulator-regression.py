@@ -49,6 +49,9 @@ def run(*command, timeout, log=None):
             subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT, check=True, timeout=timeout)
     finally:
         logs = log.read_text(encoding="utf-8", errors="replace").splitlines()
+        for i, line in enumerate(logs[:-100]):
+            if "error:" in line or ("Test Case" in line and " failed (" in line):
+                print("\n".join(logs[max(0, i - 8):i + 1]))
         for line in logs[-100:]:
             print(line)
 
@@ -208,8 +211,11 @@ def prepare(root, evidence):
     root /= "Build"
     xctestrun(root)
     (root / "test-plan.json").write_text(json.dumps(plan, indent=2) + "\n")
-    for suite, tests in plan["excluded"].items():
-        plan["shards"][{"ScreenshotTests": "screenshots", "HomeScreenWidgetTests": "home-widgets"}[suite]] = tests
+    shots = plan["excluded"]["ScreenshotTests"]
+    plan["shards"]["screenshots-dark"] = [method for method in shots if "Dark" in method]
+    plan["shards"]["screenshots-light"] = [method for method in shots if "Dark" not in method]
+    plan["shards"]["home-widgets"] = plan["excluded"]["HomeScreenWidgetTests"]
+    (evidence / "test-plan.json").write_text(json.dumps(plan, indent=2) + "\n")
     (root / "test-plan.json").write_text(json.dumps(plan, indent=2) + "\n")
     phones = [{"name": name} for name in plan["shards"] if name != "ipad"]
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
@@ -260,9 +266,9 @@ def test(root, evidence, lane):
     (evidence / "selected-tests.txt").write_text("\n".join(selected) + "\n")
     udid = simulator_destination("iPad" if lane == "ipad" else "iPhone", evidence)
     if lane != "unit":
-        prepare_ui_simulator(root, evidence, udid, dark=lane == "appearance-dark")
+        prepare_ui_simulator(root, evidence, udid, dark=lane in {"appearance-dark", "screenshots-dark"})
     # Files journeys also navigate the OS document browser and relaunch the app.
-    time_allowance = 600 if lane in {"native-files", "ipad", "home-widgets", "screenshots"} else 300
+    time_allowance = 600 if lane in {"native-files", "ipad", "home-widgets", "screenshots-dark", "screenshots-light"} else 300
     result = evidence / "Tests.xcresult"
     failure = None
     try:

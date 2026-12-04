@@ -2,6 +2,22 @@ import SwiftData
 import SwiftUI
 import TendelmCore
 
+/// The Archive list and detail use one value-driven path registered at the stack root.
+nonisolated enum ArchivedHabitsRoute: Hashable {
+    case list
+    case detail(UUID)
+
+    @MainActor @ViewBuilder
+    var destination: some View {
+        switch self {
+        case .list:
+            ArchivedHabitsView()
+        case .detail(let habitID):
+            HabitDetailLoader(habitID: habitID)
+        }
+    }
+}
+
 /// Settings › Archived habits: the habits Archive took off Today, each
 /// opening the same read-only detail Today pushes, with **Unarchive**
 /// and **Delete** on every row.
@@ -82,21 +98,8 @@ struct ArchivedHabitsView: View {
         }
     }
 
-    /// A closure-form link, not `NavigationLink(value: HabitRoute(…))`
-    /// as on Today. This screen is itself pushed by a closure-form
-    /// link (`ArchivedSection`), and a value-typed push from inside a
-    /// closure-pushed screen misbehaves on this toolchain: with the
-    /// `HabitRoute` destination declared here it registered twice
-    /// ("declared earlier on the stack") and the tap pushed nothing;
-    /// declared at the stack's root instead, the detail pushed and was
-    /// covered a beat later by a fresh push of this list. Settings'
-    /// stack is closure-form throughout (Tip Jar too), and a nested
-    /// closure link just works. The loader still takes an id, so the
-    /// row holds no record (issue #63).
     private func row(_ item: ArchivedHabitRow) -> some View {
-        NavigationLink {
-            HabitDetailLoader(habitID: item.id)
-        } label: {
+        NavigationLink(value: ArchivedHabitsRoute.detail(item.id)) {
             ArchivedHabitRowView(row: item, archivedOn: archivedOnLabel(for: item))
         }
         .listRowBackground(Color.kadoBackgroundSecondary)
@@ -236,6 +239,7 @@ private struct ArchivedHabitsPreview: View {
     var body: some View {
         NavigationStack {
             ArchivedHabitsView()
+                .navigationDestination(for: ArchivedHabitsRoute.self) { $0.destination }
         }
     }
 }
